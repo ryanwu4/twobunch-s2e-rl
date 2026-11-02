@@ -352,15 +352,27 @@ XTCAV23W_PARAMS = {**XTCAV23E_PARAMS, "L1PhaseSet": (-27.5, -16.5, -20.288921342
 INJECTOR_WIDE_PARAMS = {**INJECTOR_PARAMS,
                         "distgen:t_dist:dists:d2:avg_t:value": (7.5, 10.5, 9.0),
                         "distgen:total_charge:value": (1350.0, 2150.0, 1600.0)}
+# Stage E wide box 2 (xtcav-gpsr-tuning, 2026-11-02): the E331 (2026-05-01) runs inside the data.
+#   total charge 1350-2450 pC   (E331 injector toroids read 1.31x E300 = 2.15 nC, the old box top)
+#   d2 avg_t 7.0-11.5 ps        (E331 logbook separations 7.9 / 8.8 / 10.3 ps, + room for an offset)
+#   L2 low edge -49 deg         (E331 scans start ~14 deg under-compressed of the BC14 peak at ~-33)
+# Everything else as the Stage D2 wide box.
+XTCAV23W2_PARAMS = {**XTCAV23W_PARAMS, "L2PhaseSet": (-49.0, -27.5, -35.5447801603)}
+INJECTOR_WIDE2_PARAMS = {**INJECTOR_WIDE_PARAMS,
+                         "distgen:t_dist:dists:d2:avg_t:value": (7.0, 11.5, 9.0),
+                         "distgen:total_charge:value": (1350.0, 2450.0, 1600.0)}
 INJECTOR_SWEEP_SETS = {"inj12": INJECTOR_PARAMS, "l0b2": L0B_PARAMS, "xtcav23e": XTCAV23E_PARAMS,
-                       "inj12w": INJECTOR_WIDE_PARAMS, "xtcav23w": XTCAV23W_PARAMS}
+                       "inj12w": INJECTOR_WIDE_PARAMS, "xtcav23w": XTCAV23W_PARAMS,
+                       "inj12w2": INJECTOR_WIDE2_PARAMS, "xtcav23w2": XTCAV23W2_PARAMS}
 CONCAT_SWEEP_SETS = {"xtcav23_inj12": ("xtcav23", "inj12"),
                      "xtcav23_l0b2": ("xtcav23", "l0b2"),                       # campaign linac knobs
                      "xtcav23_l0b2_inj12": ("xtcav23", "l0b2", "inj12"),
                      "xtcav23e_l0b2": ("xtcav23e", "l0b2"),                     # campaign linac knobs
                      "xtcav23e_l0b2_inj12": ("xtcav23e", "l0b2", "inj12"),      # campaign frame
                      "xtcav23w_l0b2": ("xtcav23w", "l0b2"),                     # Stage D2 wide box
-                     "xtcav23w_l0b2_inj12w": ("xtcav23w", "l0b2", "inj12w")}
+                     "xtcav23w_l0b2_inj12w": ("xtcav23w", "l0b2", "inj12w"),
+                     "xtcav23w2_l0b2": ("xtcav23w2", "l0b2"),                   # Stage E wide box 2
+                     "xtcav23w2_l0b2_inj12w2": ("xtcav23w2", "l0b2", "inj12w2")}
 
 
 # Readback-error-scale 1-sigma per knob (physical units): the hidden per-episode context jitter of
