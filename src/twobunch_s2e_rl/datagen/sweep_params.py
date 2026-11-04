@@ -361,9 +361,45 @@ XTCAV23W2_PARAMS = {**XTCAV23W_PARAMS, "L2PhaseSet": (-49.0, -27.5, -35.54478016
 INJECTOR_WIDE2_PARAMS = {**INJECTOR_WIDE_PARAMS,
                          "distgen:t_dist:dists:d2:avg_t:value": (7.0, 11.5, 9.0),
                          "distgen:total_charge:value": (1350.0, 2450.0, 1600.0)}
+# Stage F box (xtcav-gpsr-tuning docs/stageF_proposal.md, Ryan 2026-11-04 interview). Evidence: the operations elogs
+# (4/09-5/1), the E300 / E331 DAQs and the Phase 0 S2E recalibration (docs/stageE_log.md 11-04).
+#   L2PhaseSet = the VECTOR-SUM phase phi_eq of L2 (campaign config l2_topology: split puts LI11 on crest and
+#       solves the LI12-14 phase for it; in the old single-topology data phi_eq = L2PhaseSet exactly, so old and
+#       new rows pool: the RF kick after L2 is Re[Z exp(ikz)]); -52..-26 covers E331 after its +6 deg session
+#       offset and E300 in split units, with margin.
+#   S1/S2/S3EL: E300 ran 1400 / -3200 / -1150 (the centres of the operators' scans), outside golden +-10 %.
+#   movers golden +-1.5 mm (E300 setpoints -0.34..-0.97 mm); Q6EkG new (E300 -145 "tuned", golden -142.271).
+#   L0BPhaseSet -17..-10 (DAQ -13 in both sessions; golden -15 "by eye").
+#   injector: separate witness (d1) / drive (d2) laser sigma_t (TCAV0-matched W 1.55-1.86 / D 2.10-2.24 ps),
+#       delay 6.5-12 ps (E331 7.4-8.9, E300 9-11.5), charge 1400-2300 pC (1.6 / 2.15 nC measured),
+#       drive_fraction 0.64-0.80 (0.72 at the gun), solenoid +-2 % (E300 0.395 = +1.3 %).
+# Dropped on purpose: laser heater, BC11 collimation, K11 phase (on crest), gun-phase widening (no bunch-length
+# effect in Impact-T, degenerate with the delay).
+_MOVERS = ("S1EL_xOffset", "S1EL_yOffset", "S2EL_xOffset", "S2EL_yOffset", "S2ER_xOffset", "S2ER_yOffset",
+           "S1ER_xOffset", "S1ER_yOffset")
+XTCAV24F_PARAMS = {**XTCAV23W2_PARAMS,
+                   "L2PhaseSet": (-52.0, -26.0, -35.5447801603),
+                   "S1ELkG": (300.0, 2300.0, XTCAV23_PARAMS["S1ELkG"][2]),
+                   "S2ELkG": (-4400.0, -1500.0, XTCAV23_PARAMS["S2ELkG"][2]),
+                   "S3ELkG": (-2000.0, -200.0, XTCAV23_PARAMS["S3ELkG"][2]),
+                   **{k: (XTCAV23_PARAMS[k][2] - 0.0015, XTCAV23_PARAMS[k][2] + 0.0015, XTCAV23_PARAMS[k][2])
+                      for k in _MOVERS},
+                   "Q6EkG": (-149.0, -141.0, -142.271)}
+L0BF_PARAMS = {**L0B_PARAMS, "L0BPhaseSet": (-17.0, -10.0, -15.0)}
+_SIGT_W, _SIGT_D = "distgen:t_dist:dists:d1:sigma_t:value", "distgen:t_dist:dists:d2:sigma_t:value"
+INJECTOR_F_PARAMS = {k: v for k, v in INJECTOR_WIDE2_PARAMS.items() if k != "sigma_t_ps"}
+INJECTOR_F_PARAMS.update({
+    "distgen:t_dist:dists:d2:avg_t:value": (6.5, 12.0, 9.0),
+    "distgen:total_charge:value": (1400.0, 2300.0, 1600.0),
+    "drive_fraction": (0.64, 0.80, 0.75),
+    "SOL10111:solenoid_field_scale": (_SOL * 1.02, _SOL * 0.98, _SOL),   # negative
+    _SIGT_W: (1.1, 2.3, 1.17),
+    _SIGT_D: (1.1, 2.8, 1.17),
+})
 INJECTOR_SWEEP_SETS = {"inj12": INJECTOR_PARAMS, "l0b2": L0B_PARAMS, "xtcav23e": XTCAV23E_PARAMS,
                        "inj12w": INJECTOR_WIDE_PARAMS, "xtcav23w": XTCAV23W_PARAMS,
-                       "inj12w2": INJECTOR_WIDE2_PARAMS, "xtcav23w2": XTCAV23W2_PARAMS}
+                       "inj12w2": INJECTOR_WIDE2_PARAMS, "xtcav23w2": XTCAV23W2_PARAMS,
+                       "inj13f": INJECTOR_F_PARAMS, "l0bf": L0BF_PARAMS, "xtcav24f": XTCAV24F_PARAMS}
 CONCAT_SWEEP_SETS = {"xtcav23_inj12": ("xtcav23", "inj12"),
                      "xtcav23_l0b2": ("xtcav23", "l0b2"),                       # campaign linac knobs
                      "xtcav23_l0b2_inj12": ("xtcav23", "l0b2", "inj12"),
@@ -372,7 +408,9 @@ CONCAT_SWEEP_SETS = {"xtcav23_inj12": ("xtcav23", "inj12"),
                      "xtcav23w_l0b2": ("xtcav23w", "l0b2"),                     # Stage D2 wide box
                      "xtcav23w_l0b2_inj12w": ("xtcav23w", "l0b2", "inj12w"),
                      "xtcav23w2_l0b2": ("xtcav23w2", "l0b2"),                   # Stage E wide box 2
-                     "xtcav23w2_l0b2_inj12w2": ("xtcav23w2", "l0b2", "inj12w2")}
+                     "xtcav23w2_l0b2_inj12w2": ("xtcav23w2", "l0b2", "inj12w2"),
+                     "xtcav24f_l0bf": ("xtcav24f", "l0bf"),                     # Stage F
+                     "xtcav24f_l0bf_inj13f": ("xtcav24f", "l0bf", "inj13f")}
 
 
 # Readback-error-scale 1-sigma per knob (physical units): the hidden per-episode context jitter of
@@ -397,7 +435,8 @@ def readback_sigma(key: str, baseline: float) -> float:
 
 def injector_golden(keys=None) -> dict:
     """Golden value of each injector knob (what every golden-beam campaign was generated at)."""
-    return {k: INJECTOR_PARAMS[k][2] for k in (keys or INJECTOR_KEYS)}
+    return {k: INJECTOR_PARAMS[k][2] if k in INJECTOR_PARAMS else INJECTOR_F_PARAMS[k][2]
+            for k in (keys or INJECTOR_KEYS)}
 
 
 def resolve_sweep_set(name="original8"):

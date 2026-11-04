@@ -144,8 +144,41 @@ def apply_l2_machine(tao, spec) -> tuple[dict, dict | None]:
     return sol, held
 
 
+def l2_split_psi_deg(v11: float, v_rest: float, phi_eq_deg: float) -> float:
+    """LI12-14 phase psi [deg] that gives the vector sum v11 + v_rest exp(i psi) the phase phi_eq (LI11 on crest):
+    v_rest sin(psi - phi) = v11 sin(phi)."""
+    phi = np.deg2rad(phi_eq_deg)
+    return float(np.rad2deg(phi + np.arcsin(np.clip(v11 * np.sin(phi) / v_rest, -1.0, 1.0))))
+
+
+def apply_l2_split(tao, phi_eq_deg: float, energy_target_eV: float) -> dict:
+    """Stage F L2 topology (xtcav-gpsr-tuning docs/stageF_proposal.md): LI11 (K11_4..8) on crest, the
+    LI12-14 cavities at one phase psi chosen so the vector sum Z = sum V exp(i phi) has phase phi_eq_deg,
+    then one gradient scale back onto the energy target (as setLattice). The energy kick after L2 is
+    Re[Z exp(ikz)], so rows with the same phi_eq and energy match the single-topology rows at
+    L2PhaseSet = phi_eq longitudinally; only the energy profile along L2 differs."""
+    from FACET2_S2E.simulators.bmad.lattice.linac import getLinacMatchStrings, setLinacGradientAuto
+    names = [str(n) for n in getLinacMatchStrings(tao)[1]]
+    volt = {n: float(tao.ele_param(n, "ele.voltage")["ele_voltage"]) for n in names}
+    k11 = [n for n in names if n.startswith("K11_")]
+    v11, vr = sum(volt[n] for n in k11), sum(v for n, v in volt.items() if n not in k11)
+    psi = np.deg2rad(l2_split_psi_deg(v11, vr, phi_eq_deg))
+    for n in names:
+        tao.cmd(f"set ele {n} PHI0 = {(0.0 if n in k11 else np.rad2deg(psi)) / 360.0}")
+    setLinacGradientAuto(tao, names, energy_target_eV)
+    v = np.array([float(tao.ele_param(n, "ele.voltage")["ele_voltage"]) for n in names])
+    ph = np.array([float(tao.ele_param(n, "ele.phi0")["ele_phi0"]) for n in names]) * 2 * np.pi
+    z = np.sum(v * np.exp(1j * ph))
+    out = {"psi_deg": float(np.rad2deg(psi)), "phi_eq_deg": float(np.rad2deg(np.angle(z))),
+           "energy_gain_eV": float(z.real), "v11_frac": float(v11 / (v11 + vr))}
+    if abs(out["phi_eq_deg"] - phi_eq_deg) > 0.05:
+        raise RuntimeError(f"L2 split: vector-sum phase {out['phi_eq_deg']:.3f} != {phi_eq_deg:.3f}")
+    return out
+
+
 def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at=(),
-          out_prefix=None, laser_heater: dict | None = None, l2_machine: dict | None = None) -> dict:
+          out_prefix=None, laser_heater: dict | None = None, l2_machine: dict | None = None,
+          l2_split: bool = False) -> dict:
     """setLattice + trackBeam with the full merged `settings`, then per treaty point: optionally save
     the beam (`<out_prefix>_<ELE>.h5`), and record live counts + getBeamSpecs. Returns
     {"specs": {ele: {...}}} — the same structure as the campaign sample jsons.
@@ -157,8 +190,15 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
 
     l2_machine: optional apply_l2_machine spec (machine-like L2 scan step; settings' L2PhaseSet must
     be the scan centre; "hold_delta_deg" freezes the quad fields at that offset). Its solution is
-    returned under "l2_machine"."""
+    returned under "l2_machine".
+
+    l2_split: Stage F topology (apply_l2_split): settings' L2PhaseSet is the vector-sum phase phi_eq;
+    the solution is returned under "l2_split"."""
     qs.setLattice(tao, **settings)
+    if l2_split and l2_machine:
+        raise ValueError("l2_split and l2_machine are exclusive")
+    split = (apply_l2_split(tao, float(settings["L2PhaseSet"]),
+                            float(settings["L2EnergyOffset"]) + 4.5e9 - 0.335e9) if l2_split else None)
     l2, held = apply_l2_machine(tao, l2_machine) if l2_machine else (None, None)
     if not laser_heater:
         qs.trackBeam(tao, str(s2e_root), **settings)
@@ -170,7 +210,7 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
             qs.trackBeam(tao, str(s2e_root), laserHeater=True, **settings)
         finally:
             core.addLHmodulation = orig
-    record = {"specs": {}, **({"l2_machine": l2} if l2 else {})}
+    record = {"specs": {}, **({"l2_machine": l2} if l2 else {}), **({"l2_split": split} if split else {})}
     for ele in points:
         P = qs.getBeamAtElement(tao, ele)
         # save before specs: degenerate (fully scraped) beams can crash getBeamSpecs

@@ -1,0 +1,63 @@
+# Stage F campaign (xtcav-gpsr-tuning docs/stageF_proposal.md; Ryan's interview 2026-11-04): the S2E recalibrated
+# against the operations elogs (Phase 0), with the image-relevant levers widened. Box: sweep_params
+# xtcav24f_l0bf_inj13f (39 knobs; see its comment block): separate witness / drive laser sigma_t, delay 6.5-12 ps,
+# charge 1400-2300 pC, drive_fraction 0.64-0.80, solenoid +-2 %, L0B -17..-10, sextupoles S1 300..2300 /
+# S2 -4400..-1500 / S3 -2000..-200, movers golden +-1.5 mm, Q6E -149..-141, L2 = vector-sum phase -52..-26.
+# L2 topology split (LI11 on crest, LI12-14 solved for the row's vector-sum phase, gradient back on the energy
+# target) = the Phase 0.5 S2E; old single-topology rows pool on the same L2 axis (phi_eq) after the
+# topology check (scripts/stageF_topology_check.sh in xtcav-gpsr-tuning).
+#   225 full-box LHS + 225 region injector points (the Phase 0 operating region below), 8 nested linac draws each
+#   (half in the E300 / E331 operating region), 25 % golden pairs, 1 crossed baseline each, 45 held-out test
+#   points (~10 %): ~451 Impact-T + ~4,950 Bmad rows, ~14-16 h at 110 workers.
+name: stageF_2026-11-04
+output_dir: data/stageF_2026-11-04
+sweep_set: xtcav24f_l0bf_inj13f
+linac_sweep_set: xtcav24f_l0bf
+injector_sweep_set: inj13f
+n_workers: 110
+l2_topology: split
+
+injector:
+  n_particles: 50000
+  grid: 64
+  arrival: absolute
+  hammersley_burnin: -1
+
+design:
+  seed: 20261104
+  injector:
+    golden: true
+    lhs: 225
+    box_scale: 1.0
+    test_points: 45
+    # Phase 0 operating region (TCAV0-matched E331 / E300 injector solutions, DAQ charges, gun split 0.72)
+    region:
+      n: 225
+      box:
+        "distgen:t_dist:dists:d1:sigma_t:value": [1.4, 2.1]
+        "distgen:t_dist:dists:d2:sigma_t:value": [1.8, 2.5]
+        "distgen:t_dist:dists:d2:avg_t:value": [7.0, 11.5]
+        "distgen:total_charge:value": [1500.0, 2250.0]
+        drive_fraction: [0.68, 0.76]
+  linac:
+    shared: {baseline: true, lhs: 0}
+    per_injector_lhs: 8
+    controller_frac: 0.5
+    # both sessions: L1 readbacks E300 -26..-20, E331 -21..-18 (+ the E331 -1.5 deg session offset); L2 vector-sum
+    # phase: E331 windows after the +6 deg offset and E300 scans, from the scan starts to past BC14 full compression
+    controller_box: {L1PhaseSet: [-27.0, -16.5], L2PhaseSet: [-48.0, -29.0]}
+    controller_l1_energy: {k_max: 0.9, dphi_max_deg: 2.5, gain_eV: 210.0e6}
+  pair_golden_frac: 0.25
+  pair_golden_frac_test: 0.25
+  bridge: false
+
+# = widebox2 physics
+csrTF: true
+transverseWakes: true
+baseline_config: setLattice_configs/2024-10-14_twoBunch_baseline.yml
+treaty_points: [ENDDL10, BL11356, BL14888, BEGBC20, IM2452, BL20_4, MFFF, XTCAVF, PENT]
+save_beams_at: [BL11356, BL14888, BL20_4, XTCAVF]
+fixed_overrides:
+  Q19851kG: -63.76368742523523
+  Q19871kG: 42.49972197426665
+  trackEnd: PENT

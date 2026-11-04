@@ -185,6 +185,22 @@ def _local_injector_draws(n, dist, keys, low, high, golden, seed) -> list[dict]:
     return out
 
 
+def _region_injector_draws(n, box, keys, low, high, seed) -> list[dict]:
+    """n injector points concentrated in an operating region: every knob by LHS over [low, high], then
+    the `box` knobs ({key: [lo, hi]}, inside the box) redrawn by an independent LHS in their sub-box."""
+    bad = [k for k, (lo, hi) in box.items() if k not in keys or not low[keys.index(k)] <= lo < hi <= high[keys.index(k)]]
+    if bad:
+        raise ValueError(f"injector region outside the injector box for {bad}")
+    full = _lhs(n, low, high, seed)
+    sub = _lhs(n, [box[k][0] for k in box], [box[k][1] for k in box], seed + 1)
+    out = []
+    for r, q in zip(full, sub):
+        p = dict(zip(keys, map(float, r)))
+        p.update({k: float(v) for k, v in zip(box, q)})
+        out.append(p)
+    return out
+
+
 def make_rows(cfg) -> list[dict]:
     des = cfg["design"]
     seed = int(des["seed"])
@@ -203,6 +219,10 @@ def make_rows(cfg) -> list[dict]:
     n_lhs = int(des["injector"].get("lhs", 0))
     for j, r in enumerate(_lhs(n_lhs, ilo_s, ihi_s, seed)):
         inj_pts.append((f"lhs{j}", dict(zip(ikeys, map(float, r)))))
+    reg = des["injector"].get("region")
+    if reg:   # Stage F: LHS over the whole box, the region knobs redrawn by LHS inside their sub-box
+        for j, p in enumerate(_region_injector_draws(int(reg["n"]), reg["box"], ikeys, ilo_s, ihi_s, seed + 11)):
+            inj_pts.append((f"lhsreg{j}", p))
     loc = des["injector"].get("local")
     if loc:
         for j, p in enumerate(_local_injector_draws(int(loc["n"]), loc["dist"], ikeys, ilo, ihi,
@@ -311,9 +331,10 @@ def make_rows(cfg) -> list[dict]:
                     rows[-1]["jacobian_delta"] = dname
     for r in rows:
         r["holdout"] = r["injector_point"] in test_tags or r.get("pair_of") in test_tags
-        if loc:
+        if loc or reg:
             t = r.get("pair_of") or r["injector_point"]
             r["injector_region"] = ("local" if t.startswith("lhsloc") else
+                                    "region" if t.startswith("lhsreg") else
                                     "full" if t.startswith("lhs") else "golden")
     return rows
 
@@ -540,6 +561,7 @@ def bmad_task(args):
               "fixed_overrides": _CFG.get("fixed_overrides", {}),
               "num_macro_particles": n, "csrTF": _CFG["csrTF"],
               "transverseWakes": _CFG.get("transverseWakes", False),
+              "l2_topology": _CFG.get("l2_topology", "single"),
               "pid": os.getpid(), "timestamp": time.time(),
               "bmad_random_seed": bmad_seed(_CFG, row), "git_hash": _CFG.get("_git_hash")}
     try:
@@ -591,7 +613,7 @@ def bmad_task(args):
             rec = track(qs, tao, facet2_root(), merged, _CFG.get("treaty_points", TREATY_POINTS),
                         n_in=n_in, save_beams_at=_CFG.get("save_beams_at", ["XTCAVF"]),
                         out_prefix=str(stem), laser_heater=row.get("laser_heater"),
-                        l2_machine=row.get("l2_machine"))
+                        l2_machine=row.get("l2_machine"), l2_split=_CFG.get("l2_topology") == "split")
             result["wall_s"] = time.perf_counter() - t0
             result.update(rec)
             result["success"] = True
