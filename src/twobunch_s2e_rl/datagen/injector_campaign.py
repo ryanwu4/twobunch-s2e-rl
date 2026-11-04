@@ -61,7 +61,7 @@ from .sweep_params import INJECTOR_KEYS, injector_golden, readback_sigma, resolv
 
 GOLDEN_BEAM_SUFFIX = "/beams/2024-10-14_Impact_TwoBunch/2024-10-14_TwoBunch.h5"
 TREATY_POINTS = ["BEGBC20", "MFFF", "XTCAVF", "PENT"]
-MAX_WORKERS = 64
+MAX_WORKERS = 120                 # the full 128-thread box (Ryan 11-04; was 64 = half the box)
 
 
 # ---------------------------------------------------------------------------------------
