@@ -41,7 +41,7 @@ from pmd_beamphysics import ParticleGroup
 from twobunch_cnf.beam_io import stack_coords, subsample
 
 from ..datagen.paths import repo_root
-from ..datagen.sweep_params import resolve_sweep_set
+from ..datagen.sweep_params import KNOB_ALIASES, resolve_sweep_set
 from . import COORD_KEYS, DEFAULT_P, ELECTRON_MC2_EV
 
 # Default treaty point; override with --treaty-point (e.g. "XTCAVF" for the Stage-B
@@ -62,10 +62,17 @@ def parse_one(json_path: str, p: int, rng: np.random.Generator, keys: list,
     if not d.get("success"):
         return None
     spec = d.get("specs", {}).get(treaty_point, {})
-    # knobs this campaign did not sweep come from what it held them at (`fill`, from its
-    # campaign.json); missing from both -> KeyError, never a silent default
-    knobs = np.array([d["knobs"][k] if k in d["knobs"] else fill[k] for k in keys]
-                     if fill else [d["knobs"][k] for k in keys], dtype=np.float32)
+    # knobs this campaign did not sweep come from its value of the older key (KNOB_ALIASES) or what
+    # it held them at (`fill`, from its campaign.json); missing from all -> KeyError, never a
+    # silent default
+    def value(k):
+        if k in d["knobs"]:
+            return d["knobs"][k]
+        if KNOB_ALIASES.get(k) in d["knobs"]:
+            return d["knobs"][KNOB_ALIASES[k]]
+        return (fill or {})[k]
+
+    knobs = np.array([value(k) for k in keys], dtype=np.float32)
 
     drive_present = spec.get("PDrive_norm_emit_x") is not None
     witness_viable = spec.get("PWitness_norm_emit_x") is not None
@@ -178,7 +185,8 @@ def campaign_fill(camp: dict, keys, knob_low, knob_high, treaty_point: str,
     golden-beam campaign; see datagen/injector_campaign.py)."""
     from ..datagen.sweep_params import DOWNSTREAM_OF
     swept = set(camp["swept"]["knob_keys"])
-    dropped = sorted(swept - set(keys) - set(DOWNSTREAM_OF.get(treaty_point, [])) - set(allow_drop))
+    aliased = {KNOB_ALIASES[k] for k in keys if k in KNOB_ALIASES}  # old keys the frame carries on
+    dropped = sorted(swept - set(keys) - aliased - set(DOWNSTREAM_OF.get(treaty_point, [])) - set(allow_drop))
     if dropped:
         raise ValueError(f"campaign {camp['name']!r} varied {dropped}, which the target model "
                          f"lacks and which are not downstream of {treaty_point}")
@@ -186,11 +194,12 @@ def campaign_fill(camp: dict, keys, knob_low, knob_high, treaty_point: str,
              **camp["fixed"].get("injector_settings", {})}
     fill = {}
     for k, lo, hi in zip(keys, knob_low, knob_high):
-        if k in swept:
+        if k in swept or KNOB_ALIASES.get(k) in swept:
             continue
-        if k not in fixed:
+        src = k if k in fixed else KNOB_ALIASES.get(k)
+        if src not in fixed:
             raise ValueError(f"campaign {camp['name']!r} records no fixed value for {k!r}")
-        v = float(fixed[k])
+        v = float(fixed[src])
         if not (lo - 1e-9 * abs(hi - lo) <= v <= hi + 1e-9 * abs(hi - lo)):
             raise ValueError(f"campaign {camp['name']!r} held {k}={v}, outside the target frame "
                              f"[{lo}, {hi}] -- use a frame that contains it (e.g. a union set)")

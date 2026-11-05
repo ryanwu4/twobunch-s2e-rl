@@ -412,6 +412,11 @@ CONCAT_SWEEP_SETS = {"xtcav23_inj12": ("xtcav23", "inj12"),
                      "xtcav24f_l0bf": ("xtcav24f", "l0bf"),                     # Stage F
                      "xtcav24f_l0bf_inj13f": ("xtcav24f", "l0bf", "inj13f")}
 
+# A newer knob that an older sweep set set through another key (new -> old): rows of a campaign that
+# swept or held the old key take its value for the new one when pooled into the newer frame.
+# sigma_t_ps set both laser pulse lengths (sim/injector.py); Stage F varies them separately.
+KNOB_ALIASES = {_SIGT_W: "sigma_t_ps", _SIGT_D: "sigma_t_ps"}
+
 
 # Readback-error-scale 1-sigma per knob (physical units): the hidden per-episode context jitter of
 # the delta controller (rl/delta_env.py) and the "controller region" linac draws of campaigns.
@@ -446,19 +451,27 @@ def resolve_sweep_set(name="original8"):
     A "+"-joined name (e.g. "tightbox+expanded") returns the *element-wise union* of the
     named sets' bounds -- the common normalization frame for a dataset combining draws from
     several boxes (used by preprocess when merging campaigns, and by the RL env so its action
-    space maps onto the same frame). The sets must share identical keys/order; baseline is
-    taken from the first set (its operating point).
+    space maps onto the same frame). Keys, their order and the baseline come from the first set
+    (its operating point). A later set may lack some of its knobs (held fixed there; preprocess
+    checks the held value is inside the frame) or name one by an older key (KNOB_ALIASES), but
+    must not add knobs.
     Raises KeyError on an unknown set name.
     """
     if "+" in name:
         parts = name.split("+")
         resolved = [resolve_sweep_set(p) for p in parts]
         keys0 = resolved[0][0]
-        for k, _, _, _ in resolved[1:]:
-            if k != keys0:
-                raise ValueError(f"cannot union sweep sets with differing keys: {name}")
-        low = [min(r[1][i] for r in resolved) for i in range(len(keys0))]
-        high = [max(r[2][i] for r in resolved) for i in range(len(keys0))]
+        low, high = list(resolved[0][1]), list(resolved[0][2])
+        for part, (k, lo, hi, _) in zip(parts[1:], resolved[1:]):
+            col = {key: i for i, key in enumerate(k)}
+            extra = set(k) - set(keys0) - {KNOB_ALIASES[key] for key in keys0 if key in KNOB_ALIASES}
+            if extra:
+                raise ValueError(f"cannot union sweep sets {name}: {part} has knobs {sorted(extra)} "
+                                 f"that {parts[0]} lacks")
+            for j, key in enumerate(keys0):
+                i = col.get(key, col.get(KNOB_ALIASES.get(key)))
+                if i is not None:
+                    low[j], high[j] = min(low[j], lo[i]), max(high[j], hi[i])
         return keys0, low, high, resolved[0][3]
     if name in CONCAT_SWEEP_SETS:
         parts = [resolve_sweep_set(p) for p in CONCAT_SWEEP_SETS[name]]
