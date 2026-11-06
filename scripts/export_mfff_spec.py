@@ -42,6 +42,7 @@ def main():
                          "golden_kG": v0, "golden_attr": out[0]}
     qs.setLattice(tao, **base)
     spec["meta"]["knob_maps"] = maps
+    spec["meta"]["tdc_length_m"] = float([e for e in spec["elements"] if e["name"] == "XTCAVF"][0]["attrs"]["l"])
     p = spec_path("mfff_xtcavf")
     save_spec(spec, p)
     print(f"-> {p}: {len(spec['elements'])} elements, s {spec['meta']['start_s_m']:.3f} -> {spec['meta']['end_s_m']:.3f} m")

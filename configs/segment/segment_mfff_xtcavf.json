@@ -1523,7 +1523,8 @@
   "ref_energy_eV": 9999121053.184004,
   "start_name": "MFFF",
   "start_ref_time_s": 3.2656252329169e-06,
-  "start_s_m": 979.004696961613
+  "start_s_m": 979.004696961613,
+  "tdc_length_m": 1.0334498
  },
  "start": "MFFF"
 }

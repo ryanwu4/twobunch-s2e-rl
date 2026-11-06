@@ -63,7 +63,7 @@ def main():
     scaler = {k: ck[k].tolist() for k in ("drive_mean", "drive_std", "witness_mean", "witness_std")}
     lo = [norm["knob_low"][keys.index(k)] for k in keep] + [v[0] for v in NEW_KNOBS.values()]
     hi = [norm["knob_high"][keys.index(k)] for k in keep] + [v[1] for v in NEW_KNOBS.values()]
-    norm_out = {**norm, "knob_keys": new_keys, "knob_low": lo, "knob_high": hi, **scaler, "treaty_point": "MFFF",
+    norm_out = {**norm, "knob_keys": new_keys, "knob_low": lo, "knob_high": hi, **scaler, "treaty_point": "MFFF", "sweep_set": "xtcav24g_mfff",
                 "rereferenced_from": str(src), "rereference": "xtcav_segment.mfff back-tracking (FF optics per row)"}
 
     with h5py.File(src, "r") as f, h5py.File(out.with_suffix(".tmp.h5"), "w") as g:
