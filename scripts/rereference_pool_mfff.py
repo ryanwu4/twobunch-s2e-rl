@@ -12,6 +12,10 @@ The truth table (full-particle spacing, drive sigma_z, centroids) is carried to 
              mean(back(P cloud)) - back(mean(P cloud)) estimated on the stored cloud;
   spacing, drive sigma_z  the XTCAVF truth plus the change measured on the stored cloud (path length only).
 
+z is re-centred to the whole beam's charge-weighted mean (the campaigns' saved-beam convention at every plane, so the
+re-referenced rows share the frame of beams saved at MFFF); the shift is the charge-weighted mean of the per-particle
+path-length change, applied to the clouds and the truth centroids.
+
 The scaler (drive / witness mean, std) is copied from --scaler-ckpt (the warm-start checkpoint), so that a
 warm-started model and the table agree. A from-scratch MFFF model would recompute it.
 
@@ -83,10 +87,21 @@ def main():
             g.create_dataset(name, shape=f[name].shape, dtype=np.float32, chunks=(1,) + f[name].shape[1:])
         stats = {b: {"mean_x": np.zeros((N, 6)), "mean_m": np.zeros((N, 6)), "back_mean": np.zeros((N, 6)),
                      "sz_x": np.zeros(N), "sz_m": np.zeros(N)} for b in ("drive_parts", "witness_parts")}
+        # whole-beam charge weights for the z re-centring (the campaigns save each plane's beam with its charge-weighted
+        # mean z at 0): bunch charge at the table's plane = T * full charge (injected, else the reference point's,
+        # else the table's full charge)
+        qfull = {}
+        for b, pre in (("drive_parts", "drive"), ("witness_parts", "witness")):
+            q = f[f"{pre}_q_in_nC"][...].astype(np.float64)
+            q = np.where(np.isfinite(q), q, f[f"{pre}_q_ref_nC"][...].astype(np.float64))
+            q = np.where(np.isfinite(q), q, float(norm[f"{pre}_full_charge_nC"]))
+            qfull[b] = q * f[f"{pre}_frac"][...].astype(np.float64)
+        shift = np.zeros(N)
         with torch.no_grad():
             for i0 in range(0, N, a.chunk):
                 sl = slice(i0, min(N, i0 + a.chunk))
                 kn = {k: torch.tensor(K[sl, keys.index(k)], dtype=torch.float64, device=dev) for k in FF_KNOBS}
+                clouds, dz_num, dz_den = {}, np.zeros(sl.stop - sl.start), np.zeros(sl.stop - sl.start)
                 for name in ("drive_parts", "witness_parts"):
                     c = torch.tensor(f[name][sl].astype(np.float64), device=dev)
                     ok = torch.tensor(present[name][sl], device=dev) & (c[..., 5] > 0).all(-1)
@@ -97,13 +112,24 @@ def main():
                         mean_x = c[ok].mean(1)
                         bm = back(spec, E, sub, mean_x.unsqueeze(1), dev)[:, 0]
                         s = stats[name]
-                        idx = np.arange(sl.start, sl.stop)[ok.cpu().numpy()]
+                        okn = ok.cpu().numpy()
+                        idx = np.arange(sl.start, sl.stop)[okn]
                         s["mean_x"][idx] = mean_x.cpu().numpy()
                         s["mean_m"][idx] = cm[ok].mean(1).cpu().numpy()
                         s["back_mean"][idx] = bm.cpu().numpy()
                         s["sz_x"][idx] = c[ok][..., 2].std(1).cpu().numpy()
                         s["sz_m"][idx] = cm[ok][..., 2].std(1).cpu().numpy()
+                        w = qfull[name][sl][okn]
+                        dz_num[okn] += w * (c[ok][..., 2] - cm[ok][..., 2]).mean(1).cpu().numpy()
+                        dz_den[okn] += w
                     assert torch.isfinite(cm).all(), f"non-finite back-tracked particles in rows {sl}"
+                    clouds[name] = (cm, ok)
+                # the per-particle path-length change dz is small and smooth, so its mean over the stored cloud is a
+                # low-noise estimate of the shift that re-centres the whole beam (unlike the cloud's own mean z)
+                S = np.where(dz_den > 0, dz_num / np.maximum(dz_den, 1e-30), 0.0)
+                shift[sl] = S
+                for name, (cm, ok) in clouds.items():
+                    cm[..., 2] = torch.where(ok[:, None], cm[..., 2] + torch.tensor(S, device=dev)[:, None], cm[..., 2])
                     g[name][sl] = cm.cpu().numpy().astype(np.float32)
                 print(f"  rows {sl.stop}/{N}", flush=True)
     out.with_suffix(".tmp.h5").rename(out)
@@ -126,6 +152,7 @@ def main():
                     tb = back(spec, E, kn, torch.tensor(tc[ok], dtype=torch.float64).unsqueeze(1), "cpu")[:, 0].numpy()
                     corr = np.where(has_cloud[ok, None], s["mean_m"][ok] - s["back_mean"][ok], 0.0)
                     res[ok] = tb + corr
+                res[:, 2] = res[:, 2] + shift                      # the same whole-beam z re-centring as the clouds
                 u.create_dataset(nm, data=res)
             d, w = stats["drive_parts"], stats["witness_parts"]
             dz_spacing = (d["mean_m"][:, 2] - d["mean_x"][:, 2]) - (w["mean_m"][:, 2] - w["mean_x"][:, 2])
@@ -141,6 +168,7 @@ def main():
                     v = v + (w["sz_m"] - w["sz_x"])
                 u.create_dataset(nm, data=v)
     print(f"-> {out} (+ _norm.json, _truth.h5): {N} rows, {len(new_keys)} knobs; dropped {list(FF_KNOBS)}, added {list(NEW_KNOBS)}")
+    print(f"   z re-centring shift: median {1e6 * np.median(np.abs(shift)):.3f} um, 99 % {1e6 * np.percentile(np.abs(shift), 99):.3f} um")
     dz = np.abs(stats["drive_parts"]["sz_m"] - stats["drive_parts"]["sz_x"]) / np.maximum(stats["drive_parts"]["sz_x"], 1e-12)
     print(f"   drive sigma_z change XTCAVF -> MFFF: median {np.median(dz):.4f}, 99 % {np.percentile(dz, 99):.4f}")
 
