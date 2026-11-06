@@ -118,12 +118,14 @@ def main():
             for nm, b in (("drive_centroid", "drive_parts"), ("witness_centroid", "witness_parts")):
                 tc = t[nm][...]
                 s = stats[b]
-                ok = np.isfinite(tc).all(1) & (s["mean_x"][:, 5] > 0)
+                ok = np.isfinite(tc).all(1)
+                has_cloud = s["mean_x"][:, 5] > 0              # rows whose stored cloud is all-zero padding: no correction
                 res = np.full_like(tc, np.nan)
                 if ok.any():
                     kn = {k: torch.tensor(K[ok, keys.index(k)], dtype=torch.float64) for k in FF_KNOBS}
                     tb = back(spec, E, kn, torch.tensor(tc[ok], dtype=torch.float64).unsqueeze(1), "cpu")[:, 0].numpy()
-                    res[ok] = tb + (s["mean_m"][ok] - s["back_mean"][ok])
+                    corr = np.where(has_cloud[ok, None], s["mean_m"][ok] - s["back_mean"][ok], 0.0)
+                    res[ok] = tb + corr
                 u.create_dataset(nm, data=res)
             d, w = stats["drive_parts"], stats["witness_parts"]
             dz_spacing = (d["mean_m"][:, 2] - d["mean_x"][:, 2]) - (w["mean_m"][:, 2] - w["mean_x"][:, 2])

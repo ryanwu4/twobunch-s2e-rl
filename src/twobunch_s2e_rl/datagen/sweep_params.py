@@ -252,6 +252,9 @@ XTCAV23_PARAMS = {
 DOWNSTREAM_OF = {
     "XTCAVF": ["Q2FFkG", "Q1FFkG", "Q0FFkG"],
     "PENT": [],
+    # Stage G (2026-11-05): the MFFF -> XTCAVF stretch (Q5FF / Q4FF / Q3FF, the four FF correctors) is modeled in the
+    # differentiable segment (xtcav_segment.mfff), so an MFFF-plane model lacks these knobs too
+    "MFFF": ["Q5FFkG", "Q4FFkG", "Q3FFkG", "XC1FFkG", "YC1FFkG", "YC2FFkG", "XC3FFkG", "Q2FFkG", "Q1FFkG", "Q0FFkG"],
 }
 # fixed settings that only affect the beam downstream of every treaty point used for training
 DOWNSTREAM_SETTINGS = {"trackEnd"}
@@ -457,6 +460,13 @@ def resolve_sweep_set(name="original8"):
     must not add knobs.
     Raises KeyError on an unknown set name.
     """
+    if name == "xtcav24g_mfff":
+        keys, low, high, base = resolve_sweep_set(STAGEF_POOL)
+        keep = [i for i, k in enumerate(keys) if k not in DOWNSTREAM_OF["MFFF"]]
+        keys = [keys[i] for i in keep] + list(MFFF_ADDED)
+        return (keys, [low[i] for i in keep] + [v[0] for v in MFFF_ADDED.values()],
+                [high[i] for i in keep] + [v[1] for v in MFFF_ADDED.values()],
+                {**{k: base[k] for k in keys if k in base}, **{k: v[2] for k, v in MFFF_ADDED.items()}})
     if "+" in name:
         parts = name.split("+")
         resolved = [resolve_sweep_set(p) for p in parts]
@@ -494,3 +504,21 @@ def resolve_sweep_set(name="original8"):
     high = [params[k][1] for k in keys]
     baseline = {k: params[k][2] for k in keys}
     return keys, low, high, baseline
+
+
+# ----------------------------------------------------------------------------------------
+# Stage G MFFF frame (2026-11-05, xtcav-gpsr-tuning docs/stageG_log.md): the Stage F pooled frame minus the knobs
+# modeled in the segment downstream of MFFF, plus the BC20 inputs the old campaigns held fixed. The right-side
+# sextupoles enter as right-minus-left differences (DERIVED_KNOBS; 0 for symmetricSextupoleStrengths campaigns),
+# the BC20 launch quads as themselves (held at the 04-15 readbacks by every campaign before bc20_2026-11-05).
+STAGEF_POOL = "xtcav24f_l0bf_inj13f+xtcav23e_l0b2_inj12+xtcav23w_l0b2_inj12w+xtcav23w2_l0b2_inj12w2"
+_Q19851, _Q19871 = -63.76368742523523, 42.49972197426665
+MFFF_ADDED = {
+    "S1ER_dkG": (-300.0, 300.0, 0.0),
+    "S2ER_dkG": (-300.0, 300.0, 0.0),
+    "S3ER_dkG": (-300.0, 300.0, 0.0),
+    "Q19851kG": (_Q19851 * 1.12, _Q19851 * 0.88, _Q19851),
+    "Q19871kG": (_Q19871 * 0.88, _Q19871 * 1.12, _Q19871),
+}
+# derived knob -> (right key, left key): value = right - left; a row without the right key is symmetric (0)
+DERIVED_KNOBS = {"S1ER_dkG": ("S1ERkG", "S1ELkG"), "S2ER_dkG": ("S2ERkG", "S2ELkG"), "S3ER_dkG": ("S3ERkG", "S3ELkG")}

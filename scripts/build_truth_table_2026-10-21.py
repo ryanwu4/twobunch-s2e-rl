@@ -37,11 +37,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--table", default="processed/xtcav23e_inj_cov_2026-10-17.h5")
     ap.add_argument("--workers", type=int, default=48)
+    ap.add_argument("--treaty-point", default="XTCAVF", help="plane of the saved beams (Stage G: MFFF)")
     a = ap.parse_args()
     with h5py.File(a.table) as h:
         names = h.attrs["campaigns"].split(",")
         camp, idx = h["campaign"][...], h["idx"][...]
-    paths = [f"data/{names[c]}/sample_{i:05d}_XTCAVF.h5" for c, i in zip(camp, idx)]
+    paths = [f"data/{names[c]}/sample_{i:05d}_{a.treaty_point}.h5" for c, i in zip(camp, idx)]
     with Pool(a.workers) as pool:
         res = np.array(pool.map(one, paths, chunksize=16))
     out = Path(a.table).with_name(Path(a.table).stem + "_truth.h5")
@@ -52,7 +53,7 @@ def main():
         h["witness_sigma_z"] = res[:, 13]
         h["bunch_spacing"] = res[:, 14]
         h.attrs["table"] = a.table
-        h.attrs["source"] = "raw XTCAVF files, all live macroparticles (scripts/build_truth_table_2026-10-21.py)"
+        h.attrs["source"] = f"raw {a.treaty_point} files, all live macroparticles (scripts/build_truth_table_2026-10-21.py)"
     print(f"wrote {out}: {np.isfinite(res[:, 14]).sum()} / {len(res)} rows with a spacing")
 
 

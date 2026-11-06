@@ -41,7 +41,7 @@ from pmd_beamphysics import ParticleGroup
 from twobunch_cnf.beam_io import stack_coords, subsample
 
 from ..datagen.paths import repo_root
-from ..datagen.sweep_params import KNOB_ALIASES, resolve_sweep_set
+from ..datagen.sweep_params import DERIVED_KNOBS, KNOB_ALIASES, resolve_sweep_set
 from . import COORD_KEYS, DEFAULT_P, ELECTRON_MC2_EV
 
 # Default treaty point; override with --treaty-point (e.g. "XTCAVF" for the Stage-B
@@ -66,6 +66,10 @@ def parse_one(json_path: str, p: int, rng: np.random.Generator, keys: list,
     # it held them at (`fill`, from its campaign.json); missing from all -> KeyError, never a
     # silent default
     def value(k):
+        if k in DERIVED_KNOBS:                       # Stage G: right-minus-left sextupole strength
+            right, left = DERIVED_KNOBS[k]
+            vl = value(left)
+            return (d["knobs"][right] if right in d["knobs"] else vl) - vl
         if k in d["knobs"]:
             return d["knobs"][k]
         if KNOB_ALIASES.get(k) in d["knobs"]:
@@ -183,7 +187,7 @@ def campaign_fill(camp: dict, keys, knob_low, knob_high, treaty_point: str,
     knobs, whose effect then becomes label noise) -- an opt-in exception to the knob-drop rule.
     Injector knobs a campaign held fixed come from fixed["injector_settings"] (golden for every
     golden-beam campaign; see datagen/injector_campaign.py)."""
-    from ..datagen.sweep_params import DOWNSTREAM_OF
+    from ..datagen.sweep_params import DERIVED_KNOBS, DOWNSTREAM_OF  # noqa: F811
     swept = set(camp["swept"]["knob_keys"])
     aliased = {KNOB_ALIASES[k] for k in keys if k in KNOB_ALIASES}  # old keys the frame carries on
     dropped = sorted(swept - set(keys) - aliased - set(DOWNSTREAM_OF.get(treaty_point, [])) - set(allow_drop))
@@ -194,7 +198,7 @@ def campaign_fill(camp: dict, keys, knob_low, knob_high, treaty_point: str,
              **camp["fixed"].get("injector_settings", {})}
     fill = {}
     for k, lo, hi in zip(keys, knob_low, knob_high):
-        if k in swept or KNOB_ALIASES.get(k) in swept:
+        if k in swept or KNOB_ALIASES.get(k) in swept or k in DERIVED_KNOBS:
             continue
         src = k if k in fixed else KNOB_ALIASES.get(k)
         if src not in fixed:
