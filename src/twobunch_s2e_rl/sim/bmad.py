@@ -313,7 +313,11 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
               **({"energy_feedback": efb} if efb else {}),
               **({"radiation_fluctuations": bool(radiation_fluctuations)} if radiation_fluctuations is not None else {})}
     for ele in points:
-        P = qs.getBeamAtElement(tao, ele)
+        try:
+            P = qs.getBeamAtElement(tao, ele)
+        except ZeroDivisionError:  # no live particle left (getBeamAtElement averages over the weights)
+            record["specs"][ele] = {"n_live_total": 0, "transmission_total": 0.0}
+            continue
         # save before specs: degenerate (fully scraped) beams can crash getBeamSpecs
         if ele in save_beams_at and len(P.x) and out_prefix is not None:
             P.write(f"{out_prefix}_{ele}.h5")
