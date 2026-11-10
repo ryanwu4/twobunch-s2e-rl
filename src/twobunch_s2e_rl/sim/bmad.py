@@ -178,14 +178,17 @@ def apply_l2_split(tao, phi_eq_deg: float, energy_target_eV: float) -> dict:
 
 # Beam-energy feedback (xtcav-gpsr-tuning docs/stageG_energy_reference_plan.md, Ryan 11-09): hold the BEAM at the
 # bend energies, as the machine's DL10 / BC11 / BC14 / BC20 energy feedbacks do, instead of the lattice (whose
-# reference particle feels no wakes, so the tracked beam ends 1-2 % low). Ported from FACET2-S2E branch
-# KirikaUeno/reorganized bca9b04 (edit_energy_based_on_beam_*, fixMagnetFields, save_dipoles / treat_dipoles).
+# reference particle feels no wakes, so the tracked beam ends 1-2 % low). After FACET2-S2E branch
+# KirikaUeno/reorganized bca9b04 (edit_energy_based_on_beam_*), but the correction goes into the cavities'
+# GRADIENT_ERR, which Bmad leaves out of the reference energy: P0C, every magnet's K and field, the bend geometry and
+# the reference particle stay at the design energies and only the beam is moved onto them. (The first version raised
+# GRADIENT and held the magnet fields; P0C then rose up to 1.4 % above the beam and the reference particle was lost
+# at the Q1EL aperture in most E331 rows.)
 # (section, start, end): the section's cavities are scaled so the beam's mean pz at `end` equals the lattice P0C
-# there before the feedback (the design energy: the energy-offset knobs are zeroed, Ryan 11-09).
+# there (the design energy: the energy-offset knobs are zeroed, Ryan 11-09).
 FEEDBACK_SECTIONS = (("L0B", None, "BX0FBEG"), ("L1", "BX0FBEG", "BC11CBEG"),
                      ("L2", "BC11CBEG", "ENDL2F"), ("L3", "ENDL2F", "ENDL3F_2"))
 FEEDBACK_POINTS = tuple(e for _, _, e in FEEDBACK_SECTIONS)
-HELD_KINDS = ("quadrupole", "sextupole", "octupole", "hkicker", "vkicker", "kicker")
 ENERGY_OFFSET_KNOBS = ("L0BEnergyOffset", "L1EnergyOffset", "L2EnergyOffset", "L3EnergyOffset")
 FIELD_CHECK = {"Q5FF": "B1_GRADIENT", "Q12201": "B1_GRADIENT", "S2EL": "B2_GRADIENT"}
 
@@ -194,48 +197,15 @@ def _mean_pz(P) -> float:
     return float(np.average(P.pz, weights=np.asarray(P.weight, float)))
 
 
-def _names(tao, kind) -> list:
-    try:
-        return [str(n) for n in tao.lat_list(f"{kind}::*", "ele.name", flags="-no_slaves")]
-    except Exception:  # noqa: BLE001 - no element of this kind
-        return []
-
-
-def hold_magnet_fields(tao):
-    """field_master = T on quads, sextupoles, octupoles and correctors: their fields stay at the values setLattice
-    gave (the design-energy LEM) while the feedback moves P0C, as on the machine between LEMs; K follows P0C.
-    Bends are kept by bend_fields / restore_bend_fields instead (field_master on a bend moves the geometry)."""
-    for kind in HELD_KINDS:
-        if _names(tao, kind):
-            tao.cmd(f"set ele {kind}::* field_master = T")
-
-
-def bend_fields(tao) -> dict:
-    """Total field (B_FIELD + DB_FIELD) of every bend at the present P0C."""
-    out = {}
-    for kind in ("sbend", "rbend"):
-        for n in _names(tao, kind):
-            a = tao.ele_gen_attribs(n)
-            out[n] = float(a["B_FIELD"]) + float(a.get("DB_FIELD", 0.0))
-    return out
-
-
-def restore_bend_fields(tao, fields: dict):
-    """DB_FIELD so every bend's total field is back at `fields` after P0C moved (bend geometry unchanged)."""
-    tao.cmd("set global lattice_calc_on = F")
-    for n, b in fields.items():
-        tao.cmd(f"set ele {n} DB_FIELD = {b - float(tao.ele_gen_attribs(n)['B_FIELD'])!r}")
-    tao.cmd("set global lattice_calc_on = T")
-
-
 def _scale_section(tao, sec, coef):
+    """Scale the section's tracked gradients (GRADIENT + GRADIENT_ERR) by coef through GRADIENT_ERR."""
+    from FACET2_S2E.simulators.bmad.lattice.linac import matchStringWrapper
+    names = ["L0BF"] if sec == "L0B" else list(map(str, matchStringWrapper(tao, sec)))
     tao.cmd("set global lattice_calc_on = F")
-    if sec == "L0B":
-        tao.cmd(f"set ele L0BF VOLTAGE = {float(tao.ele_gen_attribs('L0BF')['VOLTAGE']) * coef!r}")
-    else:
-        from FACET2_S2E.simulators.bmad.lattice.linac import matchStringWrapper
-        for n in map(str, matchStringWrapper(tao, sec)):
-            tao.cmd(f"set ele {n} GRADIENT = {float(tao.ele_gen_attribs(n)['GRADIENT']) * coef!r}")
+    for n in names:
+        a = tao.ele_gen_attribs(n)
+        g, err = float(a["GRADIENT"]), float(a["GRADIENT_ERR"])
+        tao.cmd(f"set ele {n} GRADIENT_ERR = {(g + err) * coef - g!r}")
     tao.cmd("set global lattice_calc_on = T")
 
 
@@ -252,19 +222,16 @@ def _field_check(tao) -> dict:
 def beam_energy_feedback(qs, tao, s2e_root, settings: dict) -> dict:
     """One-shot sequential feedback (L0B -> BX0FBEG, L1 -> BC11CBEG, L2 -> ENDL2F, L3 -> ENDL3F_2): track from the
     start to the section's end with the corrected upstream sections, then scale the section's voltages by
-    1 + (target - pz_end) / (pz_end - pz_start). Magnet fields held (hold_magnet_fields), bend fields restored
-    before every track. The residual after the final pass is in the treaty-point specs (FEEDBACK_POINTS must be
-    there, i.e. saved by Tao). Call after setLattice / apply_l2_split and before the final trackBeam."""
+    1 + (target - pz_end) / (pz_end - pz_start) through GRADIENT_ERR (_scale_section; P0C does not move). The
+    residual after the final pass is in the treaty-point specs (FEEDBACK_POINTS must be there, i.e. saved by Tao).
+    Call after setLattice / apply_l2_split and before the final trackBeam."""
     from pmd_beamphysics import ParticleGroup
     targets = {e: float(tao.ele_gen_attribs(e)["P0C"]) for e in FEEDBACK_POINTS}
-    fields = bend_fields(tao)
     before = _field_check(tao)
-    hold_magnet_fields(tao)
     start_kw = {k: v for k, v in settings.items() if k == "trackStart"}
     p_in = _mean_pz(ParticleGroup(tao.activeFilePath))
     out = {"targets_eV": targets, "sections": {}}
     for sec, start, end in FEEDBACK_SECTIONS:
-        restore_bend_fields(tao, fields)
         qs.trackBeam(tao, str(s2e_root), trackEnd=end, **start_kw)
         p_end = _mean_pz(qs.getBeamAtElement(tao, end, tToZ=False))
         p_start = p_in if start is None else _mean_pz(qs.getBeamAtElement(tao, start, tToZ=False))
@@ -272,7 +239,6 @@ def beam_energy_feedback(qs, tao, s2e_root, settings: dict) -> dict:
         _scale_section(tao, sec, coef)
         out["sections"][sec] = {"pz_before_eV": p_end, "rel_error_before": (p_end - targets[end]) / targets[end],
                                 "scale": coef}
-    restore_bend_fields(tao, fields)
     out["p0c_after_eV"] = {e: float(tao.ele_gen_attribs(e)["P0C"]) for e in FEEDBACK_POINTS}
     out["field_check_before"], out["field_check_after"] = before, _field_check(tao)
     return out
@@ -298,7 +264,7 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
     the solution is returned under "l2_split".
 
     energy_feedback: None (lattice energies, the campaigns so far), "cavity" (beam_energy_feedback: the beam held
-    at the design energies with the magnet fields held; leaves Tao changed, so use a fresh Tao per row) or
+    at the design energies through the cavities' GRADIENT_ERR; leaves Tao changed, so use a fresh Tao per row) or
     "assert" (trackBeam's centerBC14 / centerBC20 + energy asserts at the lattice P0C: every particle shifted by
     the same energy at BEGBC14 / BEGBC20). Both zero the energy-offset knobs (design energies, Ryan 11-09).
     The result is returned under "energy_feedback". random_seed: re-set before the final pass ("cavity")."""
