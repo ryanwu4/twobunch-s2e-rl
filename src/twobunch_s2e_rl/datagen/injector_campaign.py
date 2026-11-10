@@ -615,7 +615,8 @@ def bmad_task(args):
                         n_in=n_in, save_beams_at=_CFG.get("save_beams_at", ["XTCAVF"]),
                         out_prefix=str(stem), laser_heater=row.get("laser_heater"),
                         l2_machine=row.get("l2_machine"), l2_split=_CFG.get("l2_topology") == "split",
-                        energy_feedback=_CFG.get("energy_feedback"), random_seed=result["bmad_random_seed"])
+                        energy_feedback=_CFG.get("energy_feedback"), random_seed=result["bmad_random_seed"],
+                        radiation_fluctuations=_CFG.get("radiation_fluctuations"))
             result["wall_s"] = time.perf_counter() - t0
             result.update(rec)
             result["success"] = True

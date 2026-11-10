@@ -180,10 +180,11 @@ def apply_l2_split(tao, phi_eq_deg: float, energy_target_eV: float) -> dict:
 # bend energies, as the machine's DL10 / BC11 / BC14 / BC20 energy feedbacks do, instead of the lattice (whose
 # reference particle feels no wakes, so the tracked beam ends 1-2 % low). After FACET2-S2E branch
 # KirikaUeno/reorganized bca9b04 (edit_energy_based_on_beam_*), but the correction goes into the cavities'
-# GRADIENT_ERR, which Bmad leaves out of the reference energy: P0C, every magnet's K and field, the bend geometry and
-# the reference particle stay at the design energies and only the beam is moved onto them. (The first version raised
-# GRADIENT and held the magnet fields; P0C then rose up to 1.4 % above the beam and the reference particle was lost
-# at the Q1EL aperture in most E331 rows.)
+# GRADIENT_ERR, which Bmad leaves out of the reference energy: P0C, every magnet's K and field and the bend geometry
+# stay at the design energies and only the beam is moved onto them (the first version raised GRADIENT and held the
+# magnet fields: the same beam, but P0C up to 1.4 % above it). Either way the single-particle orbit feels the
+# correction but no wakes and ends ~1.4 % high at BC20, where it is lost at the Q1EL aperture; Bmad needs that orbit
+# for the ISR maps, so the feedback runs with ISR fluctuations off (track's radiation_fluctuations=False).
 # (section, start, end): the section's cavities are scaled so the beam's mean pz at `end` equals the lattice P0C
 # there (the design energy: the energy-offset knobs are zeroed, Ryan 11-09).
 FEEDBACK_SECTIONS = (("L0B", None, "BX0FBEG"), ("L1", "BX0FBEG", "BC11CBEG"),
@@ -246,7 +247,8 @@ def beam_energy_feedback(qs, tao, s2e_root, settings: dict) -> dict:
 
 def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at=(),
           out_prefix=None, laser_heater: dict | None = None, l2_machine: dict | None = None,
-          l2_split: bool = False, energy_feedback: str | None = None, random_seed: int | None = None) -> dict:
+          l2_split: bool = False, energy_feedback: str | None = None, random_seed: int | None = None,
+          radiation_fluctuations: bool | None = None) -> dict:
     """setLattice + trackBeam with the full merged `settings`, then per treaty point: optionally save
     the beam (`<out_prefix>_<ELE>.h5`), and record live counts + getBeamSpecs. Returns
     {"specs": {ele: {...}}} — the same structure as the campaign sample jsons.
@@ -267,7 +269,14 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
     at the design energies through the cavities' GRADIENT_ERR; leaves Tao changed, so use a fresh Tao per row) or
     "assert" (trackBeam's centerBC14 / centerBC20 + energy asserts at the lattice P0C: every particle shifted by
     the same energy at BEGBC14 / BEGBC20). Both zero the energy-offset knobs (design energies, Ryan 11-09).
-    The result is returned under "energy_feedback". random_seed: re-set before the final pass ("cavity")."""
+    The result is returned under "energy_feedback". random_seed: re-set before the final pass ("cavity").
+
+    radiation_fluctuations: None (the lattice's bmad_com: ISR fluctuations on) or True / False. The "cavity"
+    feedback needs False: Bmad sets up the ISR maps along the single-particle orbit, which feels the feedback's
+    gradient correction but no wakes, so it ends ~1.4 % high at BC20 and is lost at the Q1EL aperture (the beam
+    itself is on axis). ISR adds ~1e-5 energy spread there."""
+    if radiation_fluctuations is not None:
+        tao.cmd(f"set bmad_com radiation_fluctuations_on = {'T' if radiation_fluctuations else 'F'}")
     if energy_feedback not in (None, "cavity", "assert"):
         raise ValueError(f"energy_feedback {energy_feedback!r}")
     if energy_feedback:
@@ -301,7 +310,8 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
         finally:
             core.addLHmodulation = orig
     record = {"specs": {}, **({"l2_machine": l2} if l2 else {}), **({"l2_split": split} if split else {}),
-              **({"energy_feedback": efb} if efb else {})}
+              **({"energy_feedback": efb} if efb else {}),
+              **({"radiation_fluctuations": bool(radiation_fluctuations)} if radiation_fluctuations is not None else {})}
     for ele in points:
         P = qs.getBeamAtElement(tao, ele)
         # save before specs: degenerate (fully scraped) beams can crash getBeamSpecs
