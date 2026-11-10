@@ -191,12 +191,41 @@ def apply_l2_split(tao, phi_eq_deg: float, energy_target_eV: float) -> dict:
 # CAVITY_SPLIT_AT, restores GRADIENT_ERR and tracks on from the saved beam (xtcav-gpsr-tuning stageG log 11-10).
 CAVITY_SPLIT_AT = "BEGBC20"
 # (section, start, end): the section's cavities are scaled so the beam's mean pz at `end` equals the lattice P0C
-# there (the design energy: the energy-offset knobs are zeroed, Ryan 11-09).
+# there (the design energy: design_reference puts P0C on 125 / 335 / 4500 / 10000 MeV).
 FEEDBACK_SECTIONS = (("L0B", None, "BX0FBEG"), ("L1", "BX0FBEG", "BC11CBEG"),
                      ("L2", "BC11CBEG", "ENDL2F"), ("L3", "ENDL2F", "ENDL3F_2"))
 FEEDBACK_POINTS = tuple(e for _, _, e in FEEDBACK_SECTIONS)
 ENERGY_OFFSET_KNOBS = ("L0BEnergyOffset", "L1EnergyOffset", "L2EnergyOffset", "L3EnergyOffset")
 FIELD_CHECK = {"Q5FF": "B1_GRADIENT", "Q12201": "B1_GRADIENT", "S2EL": "B2_GRADIENT"}
+# Bmad's reference momentum at DL10 that setLattice assumes (its L1 gain target is 0.335e9 - 0.125e9, its DL10 quad
+# fields are the official lattice's at 125 MeV) and the machine runs (ops bend energies 125.1 / 335.0 / 10000.2 MeV).
+DESIGN_P0C_DL10 = 0.125e9
+
+
+def design_reference(qs, tao, settings: dict) -> tuple[dict, dict]:
+    """Put Bmad's reference on the design energies (Ryan 11-10). setLattice replaces L0B's voltage (59.5 MV +
+    L0BEnergyOffset at L0BPhaseSet), and Bmad's reference starts at 64.0 MeV at L0AFEND whatever beam Impact-T
+    hands over (68.2 MeV), so with the offset at 0 P0C at BX0FBEG is 121.47 MeV at -15 deg, not the official
+    lattice's 125.0; L1 / L2 / L3 are fixed gains, so every later P0C is short by the same MeV. Here: L1 / L2 / L3
+    offsets 0 and L0BEnergyOffset solved so that P0C(BX0FBEG) = DESIGN_P0C_DL10 at the row's L0B phase (then 335 /
+    4500 / 10000 MeV downstream). This moves L0B's lattice voltage; the cavity feedback then trims the voltage the
+    beam sees through GRADIENT_ERR. Returns (settings with the solved offsets, record). Calls setLattice."""
+    settings = {**settings, **{k: 0.0 for k in ENERGY_OFFSET_KNOBS}}
+    qs.setLattice(tao, **settings)
+    p0c = lambda: float(tao.ele_gen_attribs("BX0FBEG")["P0C"])
+    rec = {"target_eV": DESIGN_P0C_DL10, "p0c_BX0FBEG_offsets0_eV": p0c()}
+    cos = np.cos(np.deg2rad(float(settings["L0BPhaseSet"])))
+    for _ in range(4):
+        err = DESIGN_P0C_DL10 - p0c()
+        if abs(err) < 1.0e3:
+            break
+        settings["L0BEnergyOffset"] += err / cos
+        qs.setLattice(tao, **settings)
+    else:
+        raise RuntimeError(f"design_reference: P0C(BX0FBEG) {p0c():.6g} eV after 4 steps")
+    rec.update({"L0BEnergyOffset_V": settings["L0BEnergyOffset"], "p0c_BX0FBEG_eV": p0c(),
+                "L0BF_voltage_V": float(tao.ele_gen_attribs("L0BF")["VOLTAGE"])})
+    return settings, rec
 
 
 def _mean_pz(P) -> float:
@@ -291,7 +320,8 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
     at the design energies through the cavities' GRADIENT_ERR; leaves Tao changed, so use a fresh Tao per row) or
     "assert" (trackBeam's centerBC14 / centerBC20 + energy asserts at the lattice P0C: at BEGBC14 / BEGBC20 every
     particle's pz is multiplied by P0C / median pz, so the relative spread is kept, and the beam is centred in
-    x, px, y, py; FACET2-S2E centerBeam). Both zero the energy-offset knobs (design energies, Ryan 11-09).
+    x, px, y, py; FACET2-S2E centerBeam). Both run on the design reference (design_reference: L1 / L2 / L3 energy
+    offsets 0, L0B's solved so that P0C is 125 / 335 / 4500 / 10000 MeV; the row's own offsets are ignored).
     The result is returned under "energy_feedback". random_seed: re-set before the final pass ("cavity").
 
     radiation_fluctuations: None (the lattice's bmad_com: ISR fluctuations on) or True / False. The "cavity"
@@ -302,9 +332,11 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
         tao.cmd(f"set bmad_com radiation_fluctuations_on = {'T' if radiation_fluctuations else 'F'}")
     if energy_feedback not in (None, "cavity", "assert"):
         raise ValueError(f"energy_feedback {energy_feedback!r}")
+    reference = None
     if energy_feedback:
-        settings = {**settings, **{k: 0.0 for k in ENERGY_OFFSET_KNOBS}}
-    qs.setLattice(tao, **settings)
+        settings, reference = design_reference(qs, tao, settings)
+    else:
+        qs.setLattice(tao, **settings)
     if l2_split and l2_machine:
         raise ValueError("l2_split and l2_machine are exclusive")
     split = (apply_l2_split(tao, float(settings["L2PhaseSet"]),
@@ -316,7 +348,7 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
         if l2_machine or laser_heater:
             raise ValueError("energy_feedback='cavity' is not combined with l2_machine / laser_heater")
         err0 = _get_grad_err(tao, _feedback_cavities(tao))
-        efb = {"mode": "cavity", **beam_energy_feedback(qs, tao, s2e_root, settings)}
+        efb = {"mode": "cavity", "reference": reference, **beam_energy_feedback(qs, tao, s2e_root, settings)}
         split_at = efb["split_at"] = CAVITY_SPLIT_AT
         if random_seed is not None:      # the final pass draws the same radiation numbers as without the feedback
             tao.cmd(f"set global random_seed = {int(random_seed)}")
@@ -324,7 +356,7 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
         e14, e20 = (float(tao.ele_gen_attribs(e)["P0C"]) for e in ("BEGBC14_1", "BEGBC20"))
         settings = {**settings, "centerBC14": True, "assertBC14Energy": e14, "centerBC20": True,
                     "assertBC20Energy": e20}
-        efb = {"mode": "assert", "assert_eV": {"BEGBC14_1": e14, "BEGBC20": e20}}
+        efb = {"mode": "assert", "reference": reference, "assert_eV": {"BEGBC14_1": e14, "BEGBC20": e20}}
     if split_at:
         qs.trackBeam(tao, str(s2e_root), **{**settings, "trackEnd": split_at})
     elif not laser_heater:

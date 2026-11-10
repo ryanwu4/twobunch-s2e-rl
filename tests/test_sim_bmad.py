@@ -78,3 +78,32 @@ def test_l2_machine_solve_holds_energy_and_reproduces_the_centre():
             s = l2_machine_solve(*v, -33.9, {**spec, "delta_deg": d})
             assert not s["saturated"] and abs(s["energy_ratio"] - 1) < 1e-12
             assert np.sign(s["phi_eff_deg"] + 33.9) == np.sign(d)     # vector sum moves with the knob
+
+
+def test_design_reference_solves_the_l0b_offset_for_the_row_phase():
+    """A fake lattice: P0C(BX0FBEG) = 64 MeV + (59.5 MV + L0BEnergyOffset) cos(L0B phase), as setLattice's L0B."""
+    from twobunch_s2e_rl.sim.bmad import DESIGN_P0C_DL10, design_reference
+
+    class Tao:
+        s = {}
+
+        def ele_gen_attribs(self, ele):
+            v = 59.5e6 + self.s["L0BEnergyOffset"]
+            return {"P0C": 64.0e6 + v * np.cos(np.deg2rad(self.s["L0BPhaseSet"])), "VOLTAGE": v}
+
+    class QS:
+        n = 0
+
+        def setLattice(self, tao, **kw):
+            tao.s, self.n = dict(kw), self.n + 1
+
+    for phase in (-15.0, -10.0, -17.0):
+        tao, qs = Tao(), QS()
+        row = {"L0BPhaseSet": phase, "L0BEnergyOffset": -2.26e6, "L1EnergyOffset": 1e6, "L2EnergyOffset": -6.8e6,
+               "L3EnergyOffset": 11.7e6, "L1PhaseSet": -20.0}
+        s, rec = design_reference(qs, tao, row)
+        assert abs(rec["p0c_BX0FBEG_eV"] - DESIGN_P0C_DL10) < 1e3 and qs.n == 2
+        assert s["L1EnergyOffset"] == s["L2EnergyOffset"] == s["L3EnergyOffset"] == 0.0 and s["L1PhaseSet"] == -20.0
+        assert abs(s["L0BEnergyOffset"] - (61.0e6 / np.cos(np.deg2rad(phase)) - 59.5e6)) < 2e3
+        assert row["L0BEnergyOffset"] == -2.26e6                     # the caller's row is not modified
+    assert abs(rec["p0c_BX0FBEG_offsets0_eV"] - (64.0e6 + 59.5e6 * np.cos(np.deg2rad(-17.0)))) < 1.0
