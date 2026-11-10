@@ -289,8 +289,9 @@ def track(qs, tao, s2e_root, settings: dict, points, *, n_in: int, save_beams_at
 
     energy_feedback: None (lattice energies, the campaigns so far), "cavity" (beam_energy_feedback: the beam held
     at the design energies through the cavities' GRADIENT_ERR; leaves Tao changed, so use a fresh Tao per row) or
-    "assert" (trackBeam's centerBC14 / centerBC20 + energy asserts at the lattice P0C: every particle shifted by
-    the same energy at BEGBC14 / BEGBC20). Both zero the energy-offset knobs (design energies, Ryan 11-09).
+    "assert" (trackBeam's centerBC14 / centerBC20 + energy asserts at the lattice P0C: at BEGBC14 / BEGBC20 every
+    particle's pz is multiplied by P0C / median pz, so the relative spread is kept, and the beam is centred in
+    x, px, y, py; FACET2-S2E centerBeam). Both zero the energy-offset knobs (design energies, Ryan 11-09).
     The result is returned under "energy_feedback". random_seed: re-set before the final pass ("cavity").
 
     radiation_fluctuations: None (the lattice's bmad_com: ISR fluctuations on) or True / False. The "cavity"
