@@ -107,3 +107,29 @@ def test_design_reference_solves_the_l0b_offset_for_the_row_phase():
         assert abs(s["L0BEnergyOffset"] - (61.0e6 / np.cos(np.deg2rad(phase)) - 59.5e6)) < 2e3
         assert row["L0BEnergyOffset"] == -2.26e6                     # the caller's row is not modified
     assert abs(rec["p0c_BX0FBEG_offsets0_eV"] - (64.0e6 + 59.5e6 * np.cos(np.deg2rad(-17.0)))) < 1.0
+
+
+def test_feedback_targets_add_the_setpoint_offsets():
+    from twobunch_s2e_rl.sim.bmad import FEEDBACK_POINTS, feedback_targets
+
+    class Tao:
+        P = dict(zip(FEEDBACK_POINTS, (125e6, 335e6, 4.5e9, 10e9)))
+
+        def ele_gen_attribs(self, ele):
+            return {"P0C": self.P[ele]}
+
+    assert feedback_targets(Tao()) == Tao.P
+    t = feedback_targets(Tao(), {"BC14EnergyOffset": -22.5e6, "BC20EnergyOffset": 30e6})
+    assert t["ENDL2F"] == 4.5e9 - 22.5e6 and t["ENDL3F_2"] == 10e9 + 30e6
+    assert t["BX0FBEG"] == 125e6 and t["BC11CBEG"] == 335e6
+
+
+def test_track_strips_the_setpoint_offsets_from_the_lattice_settings():
+    qs, s = _QS(), {"L1PhaseSet": -20.0, "trackEnd": "PENT", "BC14EnergyOffset": 0.0, "BC20EnergyOffset": 0.0}
+    track(qs, None, "/root", s, ["XTCAVF"], n_in=4)
+    assert qs.calls == [("setLattice", {"L1PhaseSet": -20.0, "trackEnd": "PENT"}), ("trackBeam", {"L1PhaseSet": -20.0, "trackEnd": "PENT"})]
+    try:
+        track(qs, None, "/root", {**s, "BC14EnergyOffset": 1e6}, ["XTCAVF"], n_in=4)
+        raise AssertionError("an offset without the feedback must be refused")
+    except ValueError:
+        pass
