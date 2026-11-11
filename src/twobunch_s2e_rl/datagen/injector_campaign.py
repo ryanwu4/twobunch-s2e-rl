@@ -511,13 +511,14 @@ def _get_tao():
     global _TAO, _BASELINE
     if _TAO is None:
         import FACET2_S2E as qs
-        from ..sim.bmad import make_tao
+        from ..sim.bmad import FEEDBACK_POINTS, make_tao
         root = facet2_root()
         _BASELINE = qs.loadConfig("/" + _CFG["baseline_config"], str(root))
         _TAO = make_tao(qs, root, _BASELINE, csr=_CFG["csrTF"], wakes=_CFG.get("transverseWakes", False),
                         n_particles=int(_CFG["injector"]["n_particles"]),
                         scratch=Path(_CFG["output_dir"]) / "scratch" / f"pid{os.getpid()}",
-                        saved_at=_CFG.get("treaty_points", TREATY_POINTS),
+                        saved_at=list(_CFG.get("treaty_points", TREATY_POINTS))
+                        + (list(FEEDBACK_POINTS) if _CFG.get("energy_feedback") == "cavity" else []),
                         n_bin=_CFG.get("csr_n_bin"), lsc_range=_CFG.get("lsc_range"))
     return _TAO
 
@@ -613,7 +614,10 @@ def bmad_task(args):
             rec = track(qs, tao, facet2_root(), merged, _CFG.get("treaty_points", TREATY_POINTS),
                         n_in=n_in, save_beams_at=_CFG.get("save_beams_at", ["XTCAVF"]),
                         out_prefix=str(stem), laser_heater=row.get("laser_heater"),
-                        l2_machine=row.get("l2_machine"), l2_split=_CFG.get("l2_topology") == "split")
+                        l2_machine=row.get("l2_machine"), l2_split=_CFG.get("l2_topology") == "split",
+                        energy_feedback=_CFG.get("energy_feedback"), random_seed=result["bmad_random_seed"],
+                        radiation_fluctuations=_CFG.get("radiation_fluctuations"),
+                        split_final_pass=_CFG.get("energy_feedback_split", True))
             result["wall_s"] = time.perf_counter() - t0
             result.update(rec)
             result["success"] = True
@@ -623,8 +627,22 @@ def bmad_task(args):
             result["success"] = False
             result["error"] = f"attempt {attempt}: {traceback.format_exc()}"
             _TAO = None
+    if _CFG.get("energy_feedback") == "cavity":
+        _discard_tao()               # the feedback leaves fields held / bends trimmed: a fresh Tao per row
     atomic_write(jpath, json.dumps(result, indent=2, default=float))
     return row["idx"], result["success"], result.get("wall_s")
+
+
+def _discard_tao():
+    global _TAO
+    if _TAO is not None:
+        for f in (getattr(_TAO, "activeFilePath", None), getattr(_TAO, "patchFilePath", None)):
+            try:
+                if f:
+                    os.remove(f)
+            except OSError:
+                pass
+    _TAO = None
 
 
 # ---------------------------------------------------------------------------------------

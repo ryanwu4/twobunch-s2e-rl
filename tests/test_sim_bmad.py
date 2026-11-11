@@ -78,3 +78,58 @@ def test_l2_machine_solve_holds_energy_and_reproduces_the_centre():
             s = l2_machine_solve(*v, -33.9, {**spec, "delta_deg": d})
             assert not s["saturated"] and abs(s["energy_ratio"] - 1) < 1e-12
             assert np.sign(s["phi_eff_deg"] + 33.9) == np.sign(d)     # vector sum moves with the knob
+
+
+def test_design_reference_solves_the_l0b_offset_for_the_row_phase():
+    """A fake lattice: P0C(BX0FBEG) = 64 MeV + (59.5 MV + L0BEnergyOffset) cos(L0B phase), as setLattice's L0B."""
+    from twobunch_s2e_rl.sim.bmad import DESIGN_P0C_DL10, design_reference
+
+    class Tao:
+        s = {}
+
+        def ele_gen_attribs(self, ele):
+            v = 59.5e6 + self.s["L0BEnergyOffset"]
+            return {"P0C": 64.0e6 + v * np.cos(np.deg2rad(self.s["L0BPhaseSet"])), "VOLTAGE": v}
+
+    class QS:
+        n = 0
+
+        def setLattice(self, tao, **kw):
+            tao.s, self.n = dict(kw), self.n + 1
+
+    for phase in (-15.0, -10.0, -17.0):
+        tao, qs = Tao(), QS()
+        row = {"L0BPhaseSet": phase, "L0BEnergyOffset": -2.26e6, "L1EnergyOffset": 1e6, "L2EnergyOffset": -6.8e6,
+               "L3EnergyOffset": 11.7e6, "L1PhaseSet": -20.0}
+        s, rec = design_reference(qs, tao, row)
+        assert abs(rec["p0c_BX0FBEG_eV"] - DESIGN_P0C_DL10) < 1e3 and qs.n == 2
+        assert s["L1EnergyOffset"] == s["L2EnergyOffset"] == s["L3EnergyOffset"] == 0.0 and s["L1PhaseSet"] == -20.0
+        assert abs(s["L0BEnergyOffset"] - (61.0e6 / np.cos(np.deg2rad(phase)) - 59.5e6)) < 2e3
+        assert row["L0BEnergyOffset"] == -2.26e6                     # the caller's row is not modified
+    assert abs(rec["p0c_BX0FBEG_offsets0_eV"] - (64.0e6 + 59.5e6 * np.cos(np.deg2rad(-17.0)))) < 1.0
+
+
+def test_feedback_targets_add_the_setpoint_offsets():
+    from twobunch_s2e_rl.sim.bmad import FEEDBACK_POINTS, feedback_targets
+
+    class Tao:
+        P = dict(zip(FEEDBACK_POINTS, (125e6, 335e6, 4.5e9, 10e9)))
+
+        def ele_gen_attribs(self, ele):
+            return {"P0C": self.P[ele]}
+
+    assert feedback_targets(Tao()) == Tao.P
+    t = feedback_targets(Tao(), {"BC14EnergyOffset": -22.5e6, "BC20EnergyOffset": 30e6})
+    assert t["ENDL2F"] == 4.5e9 - 22.5e6 and t["ENDL3F_2"] == 10e9 + 30e6
+    assert t["BX0FBEG"] == 125e6 and t["BC11CBEG"] == 335e6
+
+
+def test_track_strips_the_setpoint_offsets_from_the_lattice_settings():
+    qs, s = _QS(), {"L1PhaseSet": -20.0, "trackEnd": "PENT", "BC14EnergyOffset": 0.0, "BC20EnergyOffset": 0.0}
+    track(qs, None, "/root", s, ["XTCAVF"], n_in=4)
+    assert qs.calls == [("setLattice", {"L1PhaseSet": -20.0, "trackEnd": "PENT"}), ("trackBeam", {"L1PhaseSet": -20.0, "trackEnd": "PENT"})]
+    try:
+        track(qs, None, "/root", {**s, "BC14EnergyOffset": 1e6}, ["XTCAVF"], n_in=4)
+        raise AssertionError("an offset without the feedback must be refused")
+    except ValueError:
+        pass

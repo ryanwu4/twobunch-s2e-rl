@@ -399,7 +399,32 @@ INJECTOR_F_PARAMS.update({
     _SIGT_W: (1.1, 2.3, 1.17),
     _SIGT_D: (1.1, 2.8, 1.17),
 })
-INJECTOR_SWEEP_SETS = {"inj12": INJECTOR_PARAMS, "l0b2": L0B_PARAMS, "xtcav23e": XTCAV23E_PARAMS,
+# Energy-feedback frame (xtcav-gpsr-tuning docs/stageG_log.md, Ryan 11-10): the beam is held at the bend energies, so
+# the four energy offsets are gone and the BC14 / BC20 energy SETPOINTS are inputs (sim/bmad SETPOINT_OFFSET_KNOBS;
+# +-0.5 % / +-0.3 %). Centre = the 11-10 pilot's match of the measured E331 / E300 separations (L1 -21.5, L2 -39 deg);
+# BC20 sextupoles centred on the 04-15 machine readbacks, left / right strengths and the LI19 launch quads as knobs
+# (the bc20 block's ranges), movers +-2 mm about zero, L0B phase centred on the DAQ readback (-13 deg). The FF quads
+# and correctors are not swept (they do not reach MFFF).
+_S20 = {"S1ELkG": 1400.0248, "S2ELkG": -3199.927, "S3ELkG": -1150.0273, "Q19851kG": -63.76368742523523,
+        "Q19871kG": 42.49972197426665}
+XTCAV25_PARAMS = {
+    "L1PhaseSet": (-27.5, -16.5, -21.5),
+    "L2PhaseSet": (-52.0, -26.0, -39.0),
+    "BC14EnergyOffset": (-22.5e6, 22.5e6, 0.0),
+    "BC20EnergyOffset": (-30.0e6, 30.0e6, 0.0),
+    "S1ELkG": (300.0, 2300.0, _S20["S1ELkG"]),
+    "S2ELkG": (-4400.0, -1500.0, _S20["S2ELkG"]),
+    "S3ELkG": (-2000.0, -200.0, _S20["S3ELkG"]),
+    "S1ERkG": (0.0, 2600.0, _S20["S1ELkG"]),
+    "S2ERkG": (-4700.0, -1200.0, _S20["S2ELkG"]),
+    "S3ERkG": (-2300.0, 100.0, _S20["S3ELkG"]),
+    "Q19851kG": (_S20["Q19851kG"] * 1.12, _S20["Q19851kG"] * 0.88, _S20["Q19851kG"]),   # negative
+    "Q19871kG": (_S20["Q19871kG"] * 0.88, _S20["Q19871kG"] * 1.12, _S20["Q19871kG"]),
+    **{k: (-0.002, 0.002, 0.0) for k in _MOVERS},
+    "Q6EkG": (-149.0, -141.0, -142.271),
+}
+L0B25_PARAMS = {"L0BPhaseSet": (-17.0, -10.0, -13.0)}
+INJECTOR_SWEEP_SETS = {"xtcav25": XTCAV25_PARAMS, "l0b25": L0B25_PARAMS, "inj12": INJECTOR_PARAMS, "l0b2": L0B_PARAMS, "xtcav23e": XTCAV23E_PARAMS,
                        "inj12w": INJECTOR_WIDE_PARAMS, "xtcav23w": XTCAV23W_PARAMS,
                        "inj12w2": INJECTOR_WIDE2_PARAMS, "xtcav23w2": XTCAV23W2_PARAMS,
                        "inj13f": INJECTOR_F_PARAMS, "l0bf": L0BF_PARAMS, "xtcav24f": XTCAV24F_PARAMS}
@@ -413,7 +438,9 @@ CONCAT_SWEEP_SETS = {"xtcav23_inj12": ("xtcav23", "inj12"),
                      "xtcav23w2_l0b2": ("xtcav23w2", "l0b2"),                   # Stage E wide box 2
                      "xtcav23w2_l0b2_inj12w2": ("xtcav23w2", "l0b2", "inj12w2"),
                      "xtcav24f_l0bf": ("xtcav24f", "l0bf"),                     # Stage F
-                     "xtcav24f_l0bf_inj13f": ("xtcav24f", "l0bf", "inj13f")}
+                     "xtcav24f_l0bf_inj13f": ("xtcav24f", "l0bf", "inj13f"),
+                     "xtcav25_l0b25": ("xtcav25", "l0b25"),                     # energy-feedback frame
+                     "xtcav25_l0b25_inj13f": ("xtcav25", "l0b25", "inj13f")}
 
 # A newer knob that an older sweep set set through another key (new -> old): rows of a campaign that
 # swept or held the old key take its value for the new one when pooled into the newer frame.
