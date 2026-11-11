@@ -34,3 +34,13 @@ def test_stagef_box_and_golden():
     ik = resolve_sweep_set("inj13f")[0]
     g = injector_golden(ik)
     assert all(abs(g[k] - GOLDEN_SETTINGS[k]) < 1e-12 for k in g if k in GOLDEN_SETTINGS)
+
+
+def test_xtcav25_box_is_the_energy_feedback_frame():
+    keys, lo, hi, base = resolve_sweep_set("xtcav25_l0b25_inj13f")
+    assert len(keys) == 21 + 1 + 13 and not any("EnergyOffset" in k and k[0] == "L" for k in keys)
+    b = dict(zip(keys, zip(lo, hi)))
+    assert b["BC14EnergyOffset"] == (-22.5e6, 22.5e6) and b["BC20EnergyOffset"] == (-30.0e6, 30.0e6)
+    assert base["L1PhaseSet"] == -21.5 and base["L2PhaseSet"] == -39.0 and base["L0BPhaseSet"] == -13.0
+    assert all(b[k] == (-0.002, 0.002) and base[k] == 0.0 for k in keys if k.endswith("Offset") and k.startswith("S"))
+    assert all(l < base[k] < h for k, l, h in zip(keys, lo, hi))
