@@ -730,7 +730,10 @@ def _run(cfg, workers, out, retry_failed, idle_timeout_s, sim_inj):
     events: queue.Queue = queue.Queue()
     t_start = time.perf_counter()
     ctx = multiprocessing.get_context("spawn")   # fork deadlocks (polars / pytao thread pools)
-    with ctx.Pool(workers, initializer=_init_worker, initargs=(cfg,)) as pool:
+    # One task per worker process: a worker that tracks row after row keeps ~60-90 MB more per row (the Tao
+    # discarded after each row is not returned to the system), which filled the 503 GB box near the end of a
+    # 3,904-row batch on 11-13 and 11-14. A fresh process costs a few seconds against 10-25 min per row.
+    with ctx.Pool(workers, initializer=_init_worker, initargs=(cfg,), maxtasksperchild=1) as pool:
         ready = {k for k in points if k not in need}
         failed = set()
         for k, p in need.items():
