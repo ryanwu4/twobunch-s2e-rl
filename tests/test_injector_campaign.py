@@ -350,6 +350,24 @@ def test_calibration_rows_are_independent_draws_inside_the_box():
     assert ic.make_rows(CAL_CFG) == rows                         # deterministic by seed
 
 
+def test_calibration_offset_band_and_fixed_knobs():
+    band = {f"{s}ERkG": [f"{s}ELkG", 300.0] for s in ("S1", "S2", "S3")}
+    cal = {"n": 300, "sampler": "iid", "stratum": "uniform", "offset_from": band, "fixed_knobs": {"Q5FFkG": -72.19}}
+    cfg = {"linac_sweep_set": "xtcav25_l0b25", "injector_sweep_set": "inj13f", "design": {"seed": 7, "calibration": cal}}
+    rows = ic.make_rows(cfg)
+    keys, low, high, _ = resolve_sweep_set("xtcav25_l0b25_inj13f")
+    x = np.array([[{**r["knobs"], **r["injector"]}[k] for k in keys] for r in rows])
+    assert np.all(x >= low) and np.all(x <= high)
+    for right, (left, w) in band.items():
+        d = x[:, keys.index(right)] - x[:, keys.index(left)]
+        assert np.all(np.abs(d) <= w) and d.min() < -0.8 * w and d.max() > 0.8 * w
+    assert all(r["knobs"]["Q5FFkG"] == -72.19 for r in rows)
+    plain = ic.make_rows({**cfg, "design": {"seed": 7, "calibration": {"n": 300}}})
+    assert [r["injector"] for r in plain] == [r["injector"] for r in rows]   # the band does not move the other draws
+    with pytest.raises(ValueError, match="leaves the box"):
+        ic.make_rows({**cfg, "design": {"seed": 7, "calibration": {**cal, "offset_from": {"S1ERkG": ["S1ELkG", 400.0]}}}})
+
+
 def test_calibration_design_takes_no_other_blocks():
     cfg = {**CAL_CFG, "design": {**CAL_CFG["design"], "pair_golden_frac": 0.25}}
     with pytest.raises(ValueError):

@@ -204,17 +204,28 @@ def _region_injector_draws(n, box, keys, low, high, seed) -> list[dict]:
 def calibration_rows(cal: dict, seed: int, lkeys, llo, lhi, ikeys, ilo, ihi) -> list[dict]:
     """Calibration design (conformal prediction; conformal/README.md): n independent rows, each with its own
     injector point (one Impact-T beam per row) and its own linac knobs, drawn iid uniform over the box. No LHS
-    and no shared beams, so the rows are exchangeable with any later point drawn the same way."""
+    and no shared beams, so the rows are exchangeable with any later point drawn the same way.
+    Optional: `offset_from` {knob: [other, w]} draws knob = other + U(-w, w) (the training band of the right-side
+    sextupoles), and `fixed_knobs` {knob: value} are added to every row's knobs (the knobs training held fixed)."""
     if cal.get("sampler", "iid") != "iid" or cal.get("stratum", "uniform") != "uniform":
         raise ValueError("calibration design: only sampler 'iid' and stratum 'uniform' exist")
     n = int(cal["n"])
     rng = np.random.default_rng(seed)
     low, high = np.array(llo + ilo, float), np.array(lhi + ihi, float)
     x = low + rng.random((n, len(low))) * (high - low)
+    cols = list(lkeys) + list(ikeys)
+    for k, (other, w) in cal.get("offset_from", {}).items():
+        i, j = cols.index(k), cols.index(other)
+        if low[j] - w < low[i] or high[j] + w > high[i]:
+            raise ValueError(f"calibration design: {k} = {other} +- {w} leaves the box")
+        x[:, i] = x[:, j] + (2 * rng.random(n) - 1) * w
+    fixed = {k: float(v) for k, v in cal.get("fixed_knobs", {}).items()}
+    if set(fixed) & set(cols):
+        raise ValueError(f"calibration design: fixed_knobs are swept: {sorted(set(fixed) & set(cols))}")
     nl = len(lkeys)
     return [{"idx": j, "block": "calibration", "beam": "impact", "injector_point": f"cal{j}",
              "injector": dict(zip(ikeys, map(float, x[j, nl:]))),
-             "knobs": dict(zip(lkeys, map(float, x[j, :nl]))),
+             "knobs": {**fixed, **dict(zip(lkeys, map(float, x[j, :nl])))},
              "linac_id": j, "linac_region": "uniform", "holdout": False, "stratum": "uniform"}
             for j in range(n)]
 
