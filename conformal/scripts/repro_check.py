@@ -9,6 +9,8 @@ Passing shows the calibration data come from the same simulator as the training 
 
   python conformal/scripts/repro_check.py prepare conformal/datasets/repro_check_2026-11-06 --source data/injector_cov_2026-10-16
   python conformal/scripts/repro_check.py compare conformal/datasets/repro_check_2026-11-06 --source data/injector_cov_2026-10-16
+  python conformal/scripts/repro_check.py prepare conformal/datasets/repro_check_2026-11-16 \
+      --source data/energyfb_stage2c_2026-11-12 --kinds energyfb_stage2
 """
 import argparse
 import json
@@ -19,17 +21,28 @@ import h5py
 import numpy as np
 import yaml
 
-# one row of each kind the source campaign has: golden injector, full-box injector, injector-context
-# (local) injector, and the controller and full linac regions
-KINDS = [("paired_golden", "controller", "full"), ("nested", "full", "full"),
-         ("nested", "controller", "local"), ("crossed", "shared", "local")]
+# one row of each kind the source campaign has (the first successful row matching every field)
+KINDS = {
+    # injector_cov_2026-10-16: golden injector, full-box injector, injector-context (local) injector, and the
+    # controller and full linac regions
+    "injector_cov": [{"block": "paired_golden", "linac_region": "controller", "injector_region": "full"},
+                     {"block": "nested", "linac_region": "full", "injector_region": "full"},
+                     {"block": "nested", "linac_region": "controller", "injector_region": "local"},
+                     {"block": "crossed", "linac_region": "shared", "injector_region": "local"}],
+    # energyfb_stage2*: a full-box injector row, an operating-region injector row with +-2 mm movers, a
+    # golden-injector paired row and a held-out row
+    "energyfb_stage2": [{"block": "nested", "injector_region": "full", "holdout": False},
+                        {"block": "nested", "injector_region": "region", "holdout": False, "mover_range": "2mm"},
+                        {"block": "paired_golden", "holdout": False},
+                        {"block": "nested", "holdout": True}],
+}
 
 
-def pick_rows(source: Path) -> list[dict]:
+def pick_rows(source: Path, kinds: list[dict]) -> list[dict]:
     rows = json.loads((source / "manifest.json").read_text())
     out = []
-    for block, lreg, ireg in KINDS:
-        r = next(r for r in rows if (r["block"], r.get("linac_region"), r.get("injector_region")) == (block, lreg, ireg)
+    for kind in kinds:
+        r = next(r for r in rows if all(r.get(k) == v for k, v in kind.items())
                  and json.loads((source / f"sample_{r['idx']:05d}.json").read_text()).get("success"))
         out.append(r)
     return out
@@ -76,17 +89,19 @@ def main():
     ap.add_argument("action", choices=["prepare", "compare"])
     ap.add_argument("gate", help="datasets/<check name> (holds campaign.yaml)")
     ap.add_argument("--source", required=True, help="data dir of the source campaign")
+    ap.add_argument("--kinds", choices=sorted(KINDS), default="injector_cov", help="which rows to pick (prepare)")
     a = ap.parse_args()
     gate, source = Path(a.gate), Path(a.source)
     cfg = yaml.safe_load((gate / "campaign.yaml").read_text())
     out_dir = Path(cfg["output_dir"])
     if a.action == "prepare":
-        rows = pick_rows(source)
+        rows = pick_rows(source, KINDS[a.kinds])
         gate_rows = [{**r, "idx": i, "source_idx": r["idx"]} for i, r in enumerate(rows)]
         out_dir.mkdir(parents=True, exist_ok=False)
         (out_dir / "manifest.json").write_text(json.dumps(gate_rows, indent=1))
         print(f"{len(gate_rows)} rows -> {out_dir}/manifest.json:",
-              [(r["idx"], r["source_idx"], r["block"], r["linac_region"], r["injector_region"]) for r in gate_rows])
+              [(r["idx"], r["source_idx"], r["block"], r.get("linac_region"), r.get("injector_region"), r.get("holdout"))
+               for r in gate_rows])
         return
     rows = json.loads((out_dir / "manifest.json").read_text())
     # planes saved by both campaigns
