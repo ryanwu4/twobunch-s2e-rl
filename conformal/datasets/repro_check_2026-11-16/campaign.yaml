@@ -1,0 +1,98 @@
+# Reproduction check for energyfb_uniform_2026-11-16: 4 rows of energyfb_stage2c_2026-11-12 (a full-box injector row,
+# a region row, a golden-paired row, a held-out row) re-run with the calibration code; they must match bit for bit.
+# Identical to that campaign's config.yaml except name, output_dir, purpose, n_workers and save_beams_at; the design
+# block is kept for the Tao seeds, the manifest is written by conformal/scripts/repro_check.py prepare.
+name: repro_check_2026-11-16
+purpose: reproduction_check
+output_dir: /home/rwu4/photoinjector-rl/twobunch-s2e-rl/conformal/data/repro_check_2026-11-16
+n_workers: 6
+design:
+  seed: 20261105
+  injector:
+    golden: true
+    lhs: 225
+    box_scale: 1.0
+    test_points: 45
+    region:
+      n: 225
+      box:
+        distgen:t_dist:dists:d1:sigma_t:value:
+        - 1.4
+        - 2.1
+        distgen:t_dist:dists:d2:sigma_t:value:
+        - 1.8
+        - 2.5
+        distgen:t_dist:dists:d2:avg_t:value:
+        - 7.0
+        - 11.5
+        distgen:total_charge:value:
+        - 1500.0
+        - 2250.0
+        drive_fraction:
+        - 0.68
+        - 0.76
+  linac:
+    shared:
+      baseline: true
+      lhs: 0
+    per_injector_lhs: 8
+    controller_frac: 0.5
+    controller_box:
+      L1PhaseSet:
+      - -27.0
+      - -16.5
+      L2PhaseSet:
+      - -48.0
+      - -29.0
+    controller_l1_energy:
+      k_max: 0.9
+      dphi_max_deg: 2.5
+      gain_eV: 210.0e6
+  pair_golden_frac: 0.25
+  pair_golden_frac_test: 0.25
+  bridge: false
+save_beams_at:
+- MFFF
+- XTCAVF
+- PENT
+sweep_set: xtcav25_l0b25_inj13f
+linac_sweep_set: xtcav25_l0b25
+injector_sweep_set: inj13f
+l2_topology: split
+injector:
+  n_particles: 50000
+  grid: 64
+  arrival: absolute
+  hammersley_burnin: -1
+csrTF: true
+transverseWakes: true
+baseline_config: setLattice_configs/2024-10-14_twoBunch_baseline.yml
+treaty_points:
+- ENDDL10
+- BL11356
+- BL14888
+- BEGBC20
+- IM2452
+- BL20_4
+- MFFF
+- XTCAVF
+- PENT
+- PR10571
+- BX0FBEG
+- BC11CBEG
+- ENDL2F
+- BEGBC14_1
+- ENDL3F_2
+- S1EL#1
+- S2EL#1
+- S2ER#1
+- S1ER#1
+fixed_overrides:
+  Q19851kG: -63.76368742523523
+  Q19871kG: 42.49972197426665
+  trackEnd: PENT
+  symmetricSextupoleStrengths: false
+energy_feedback: cavity
+radiation_fluctuations: false
+energy_feedback_split: false
+csr_n_bin: 320

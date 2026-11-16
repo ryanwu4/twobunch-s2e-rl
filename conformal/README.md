@@ -11,14 +11,14 @@ Calibration datasets for conformal prediction on the two-bunch CNF surrogates: t
 | `datasets/<name>/SHA256SUMS`, `datasheet.json` | Written by `finalize_dataset.py` when the campaign is done |
 | `datasets/repro_check_<date>/result.json` | Training rows re-run with the calibration code; must match bit for bit |
 | `results.jsonl`, `RESULTS.md` | Results log (below) |
-| `scripts/` | `check_design.py`, `launch_campaign.sh`, `repro_check.py`, `finalize_dataset.py` |
+| `scripts/` | `check_design.py`, `launch_campaign.sh` (old frame, env bmad-qpad-dev), `launch_campaign_energyfb.sh` (energy-feedback frame, env bmad-qpad-20261023-clean, memory-capped scope), `repro_check.py`, `finalize_dataset.py` |
 | `data/<name>/` | Simulation output (gitignored), at `/home/rwu4/photoinjector-rl/twobunch-s2e-rl/conformal/data/` |
 
 ## Making a dataset
 
 1. Write `datasets/<name>/campaign.yaml`.
 2. Run `check_design.py` and commit its `design_check.json`.
-3. Launch the campaign and its reproduction check with `launch_campaign.sh`, which runs a worktree pinned to the given commit.
+3. Launch the campaign and its reproduction check with `launch_campaign.sh` (or `launch_campaign_energyfb.sh` for the energy-feedback frame), which runs a worktree pinned to the given commit.
 4. When the campaign is done, run `finalize_dataset.py`. It writes the checksums and the datasheet, which lists every failed row. `--freeze` then makes the data read-only, and `--verify` re-checks the checksums at any time.
 
 ## Rules
@@ -44,5 +44,8 @@ Calibration datasets for conformal prediction on the two-bunch CNF surrogates: t
 | Name | Box | Rows | Planes saved | Status |
 |---|---|---|---|---|
 | `narrow_uniform_2026-11-06` | deployed model, `c_b3_ema` (37 knobs), iid uniform | 1000 | MFFF, XTCAVF, PENT | done 11-08 04:37, frozen: 1000 succeeded, 0 failed; witness reaches XTCAVF in 994 |
+| `energyfb_uniform_2026-11-16` | energy-feedback-frame models (`xtcav25_l0b25_inj13f`, 35 inputs, MFFF output), iid uniform, right-side sextupoles = left + U(-300, 300) kG as in training, FF quads / correctors fixed as in training | 1000 | MFFF, XTCAVF, PENT | generating |
 
 `narrow_uniform_2026-11-06` ran in three launches, all from commit 1418d2e. The server crashed on 11-06 at ~21:20, and on 11-07 a reboot at ~22:18 stopped the campaign again. Before each resume, every injector beam with `injector_info.json` was checked: it loads, has more than 90 % of its particles and all values finite. Beams cut off mid-run were deleted and generated again. After the crash, one finished beam was re-run and matched bit for bit, apart from timings. The launch records are in `datasheet.json`. They differ only in pid and start time, except for `versions.ImpactTexe.path`: the first launch records the slac-rl copy and the later two the bmad-qpad-dev copy. The two paths are hard links to the same file (same sha256), and every launch ran the bmad-qpad-dev one. The path differs only because the record comes from `PATH`, while the run uses the copy beside `sys.executable`.
+
+`energyfb_uniform_2026-11-16` uses the physics of `data/energyfb_stage2c_2026-11-12` key by key (Bmad 20261023, cavity energy feedback on the design reference, single pass, ISR fluctuations off, 320 CSR bins, FACET2-S2E `no-l1xf-wake` 49f8a63). Its `l0af_reference.json` is a copy of the stage-2 campaigns' (identical in every campaign since Stage F). The reproduction check `repro_check_2026-11-16` re-runs 4 rows of that campaign.
