@@ -1,0 +1,78 @@
+# Calibration set for conformal prediction on the energy-feedback-frame surrogates (35 inputs, sweep set
+# xtcav25_l0b25_inj13f, MFFF output): 1000 independent rows, uniform over the box except each right-side sextupole
+# = left + U(-300, 300) kG (the band every training row has), FF quads / correctors fixed as in training, one
+# Impact-T beam per row. Physics = energyfb_stage2c_2026-11-12/config.yaml key by key (check_design.py); only the
+# design, the saved planes, the worker count and `purpose` differ.
+name: energyfb_uniform_2026-11-16
+purpose: calibration
+output_dir: /home/rwu4/photoinjector-rl/twobunch-s2e-rl/conformal/data/energyfb_uniform_2026-11-16
+n_workers: 100
+design:
+  seed: 20261116
+  calibration:
+    n: 1000
+    sampler: iid
+    stratum: uniform
+    offset_from:
+      S1ERkG:
+      - S1ELkG
+      - 300.0
+      S2ERkG:
+      - S2ELkG
+      - 300.0
+      S3ERkG:
+      - S3ELkG
+      - 300.0
+    fixed_knobs:
+      Q5FFkG: -72.19
+      Q4FFkG: -81.25
+      Q3FFkG: 99.23
+      XC1FFkG: 0.072774
+      YC1FFkG: 0.0849
+      YC2FFkG: -0.039703
+      XC3FFkG: 0.021586
+save_beams_at:
+- MFFF
+- XTCAVF
+- PENT
+sweep_set: xtcav25_l0b25_inj13f
+linac_sweep_set: xtcav25_l0b25
+injector_sweep_set: inj13f
+l2_topology: split
+injector:
+  n_particles: 50000
+  grid: 64
+  arrival: absolute
+  hammersley_burnin: -1
+csrTF: true
+transverseWakes: true
+baseline_config: setLattice_configs/2024-10-14_twoBunch_baseline.yml
+treaty_points:
+- ENDDL10
+- BL11356
+- BL14888
+- BEGBC20
+- IM2452
+- BL20_4
+- MFFF
+- XTCAVF
+- PENT
+- PR10571
+- BX0FBEG
+- BC11CBEG
+- ENDL2F
+- BEGBC14_1
+- ENDL3F_2
+- S1EL#1
+- S2EL#1
+- S2ER#1
+- S1ER#1
+fixed_overrides:
+  Q19851kG: -63.76368742523523
+  Q19871kG: 42.49972197426665
+  trackEnd: PENT
+  symmetricSextupoleStrengths: false
+energy_feedback: cavity
+radiation_fluctuations: false
+energy_feedback_split: false
+csr_n_bin: 320

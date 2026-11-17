@@ -1,0 +1,68 @@
+{
+ "dataset": "energyfb_uniform_2026-11-16",
+ "campaign_yaml_sha256": "bb18aa5533a876735246823b398234364a5994a348afb5390c3c6069889df86c",
+ "generator": {
+  "git_hash": "64243296723aefae01a8f7bc8f67605b532b92ef",
+  "git_dirty": false
+ },
+ "reference_config": "/home/rwu4/photoinjector-rl/twobunch-s2e-rl/data/energyfb_stage2c_2026-11-12/config.yaml",
+ "reference_config_sha256": "82621465a73070825d609ef756e2fce80dbe9217c53f066c05dd7f03b6994fb9",
+ "physics_matches_reference": true,
+ "physics_diff": {},
+ "trained": "/home/rwu4/photoinjector-rl/twobunch-s2e-rl/trained/energyfb_stage1_mfff_with2abc_tw512_2026-11-11",
+ "norm_json_sha256": "085def09c6c05bb536e7ee5c2d150713ff643509464a6060d44dc3210a8e11f8",
+ "model_sweep_set": "xtcav25_l0b25_inj13f",
+ "model_output_plane": "MFFF",
+ "box_matches_bundle": true,
+ "n_knobs": 35,
+ "fixed_knobs_match_reference": true,
+ "fixed_knobs_diff": {},
+ "offset_ranges": {
+  "S1ERkG": {
+   "here": [
+    -299.27487581210534,
+    299.85820089074923
+   ],
+   "reference": [
+    -299.91611861834303,
+    299.9910150209598
+   ]
+  },
+  "S2ERkG": {
+   "here": [
+    -299.6092625829456,
+    299.77669157195214
+   ],
+   "reference": [
+    -299.8969003328102,
+    299.6302704025866
+   ]
+  },
+  "S3ERkG": {
+   "here": [
+    -299.6117179342234,
+    299.80355882224353
+   ],
+   "reference": [
+    -299.8464285389513,
+    299.9702614250484
+   ]
+  }
+ },
+ "rows": 1000,
+ "blocks": {
+  "calibration": 1000
+ },
+ "impact_beams": 1000,
+ "linac_ids_unique": true,
+ "normalized_inputs": {
+  "min": 9.956526075610359e-07,
+  "max": 0.9999868381553897,
+  "mean_per_knob_range": [
+   0.4826998414197563,
+   0.5182610677890034
+  ]
+ },
+ "rows_outside_bundle_box": 0,
+ "manifest_sha256": "1098637e7fb1711bd8f9caedcace6202b1be772e88ab12a3fa09a835c055e8be"
+}
