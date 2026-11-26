@@ -113,7 +113,13 @@ Two optional columns:
 - `tag`: your label, kept in the row as `query_tag`.
 - `linac_id`: sets the row's Bmad random seed, `seed·10007 + linac_id + 1`; the default is the row index. With ISR fluctuations off the seed does not change the output: two training rows re-run with other seeds came out bit-identical (section 9). Leave it at the default.
 
-"Baseline" is the sweep set's operating point, not the box centre: the pilot centre and the 04-15 sextupole readbacks for the 22 linac / BC20 knobs, and the golden 2024-10-14 beam's values for the 13 injector knobs. The table rounds; exact values come from the template. A point whose 13 injector knobs equal the baseline exactly reuses the golden beam and needs no Impact-T run.
+"Baseline" is the sweep set's operating point, not the box centre (`XTCAV25_PARAMS` / `L0B25_PARAMS` in `sweep_params.py`): L1 / L2 at the pilot centre, sextupoles at the 04-15 readbacks, L0B at its DAQ readback, Q6E nominal, LI19 quads at the campaign's fixed values, offsets and movers at 0. For the 13 injector knobs it is the golden 2024-10-14 beam's values. The table rounds baselines and rounds box edges inward. Exact baselines come from the template; exact bounds from:
+
+```bash
+$ENV/bin/python -c "from twobunch_s2e_rl.datagen.sweep_params import resolve_sweep_set as r; [print(k, lo, hi) for k, lo, hi in zip(*r('xtcav25_l0b25_inj13f')[:3])]"
+```
+
+ A point whose 13 injector knobs equal the baseline exactly reuses the golden beam and needs no Impact-T run.
 
 Every one of the 35 knobs must be present, and nothing else is accepted. A missing or unknown knob is an error. Write values at full precision (`repr(float)`), not rounded. Rounded values are other points: they make a new Impact-T beam and can land just outside the box. A point outside the training box, or outside the right-sextupole band, still runs; the row records those knobs under `outside_box` and a warning is printed. Rows with identical injector settings (the 13 injector knobs) share one Impact-T beam.
 
@@ -125,18 +131,18 @@ Every one of the 35 knobs must be present, and nothing else is accepted. A missi
 | `BC20EnergyOffset` | eV | −30e6 | 30e6 | 0 | the same for BC20 (±0.3 %) |
 | `S1ELkG`, `S2ELkG`, `S3ELkG` | kG | 300 / −4400 / −2000 | 2300 / −1500 / −200 | 1400.0248 / −3199.927 / −1150.0273 | BC20 left sextupole strengths (baseline = 04-15 machine readbacks) |
 | `S1ERkG`, `S2ERkG`, `S3ERkG` | kG | 0 / −4700 / −2300 | 2600 / −1200 / 100 | as left | right sextupoles; **training always had right = left ± 300** (band) |
-| `Q19851kG`, `Q19871kG` | kG | −71.4153 / 37.3998 | −56.1120 / 47.5997 | −63.7637 / 42.4997 | LI19 launch quads (±12 %) |
+| `Q19851kG`, `Q19871kG` | kG | −71.4153 / 37.3998 | −56.1121 / 47.5996 | −63.7637 / 42.4997 | LI19 launch quads (±12 %) |
 | `S1EL_xOffset`, `S1EL_yOffset`, `S2EL_xOffset`, `S2EL_yOffset`, `S2ER_xOffset`, `S2ER_yOffset`, `S1ER_xOffset`, `S1ER_yOffset` | **m** | −0.002 | 0.002 | 0 | sextupole mover offsets |
 | `Q6EkG` | kG | −149 | −141 | −142.271 | BC20 quad Q6E |
 | `L0BPhaseSet` | deg | −17 | −10 | −13 | L0B phase (machine readback −13; old golden −15 "by eye") |
 | `laser_timing_ps` | ps | −0.3 | 0.3 | 0 | common laser-to-RF timing, both pulses (+ = later) |
-| `GUNF:rf_field_scale` | V/m scale | 48351266.9 | 48837209.3 | 48594238.11 | gun amplitude (±0.5 %) |
+| `GUNF:rf_field_scale` | V/m scale | 48351266.93 | 48837209.30 | 48594238.11 | gun amplitude (±0.5 %) |
 | `GUNF:theta0_deg` | deg | −61.2 | −60.2 | −60.7 | gun phase (Impact-T convention, see 7.8) |
 | `distgen:t_dist:dists:d2:avg_t:value` | ps | 6.5 | 12 | 9 | **cathode delay** of the drive pulse after the witness pulse |
 | `drive_fraction` | – | 0.64 | 0.80 | 0.75 | drive pulse **peak-height** weight, *not* the charge share (see 7.1) |
 | `distgen:total_charge:value` | pC | 1400 | 2300 | 1600 | total charge leaving the cathode |
 | `L0AF_phase_offset_deg` | deg | −0.25 | 0.25 | 0 | added to the pinned L0AF phase |
-| `SOL10111:solenoid_field_scale` | – | −0.248625 | −0.238875 | −0.24375 | gun solenoid (negative; ±2 %) |
+| `SOL10111:solenoid_field_scale` | – | −0.24862 | −0.23888 | −0.24375 | gun solenoid (negative; ±2 %) |
 | `distgen:r_dist:sigma_xy:value` | mm | 1.4602 | 1.5198 | 1.49 | laser spot rms |
 | `distgen:r_dist:truncation_radius:value` | mm | 2.4696 | 2.5704 | 2.52 | laser spot truncation |
 | `distgen:start:MTE:value` | meV | 360 | 440 | 400 | cathode mean transverse energy |
@@ -186,7 +192,15 @@ conformal/scripts/launch_campaign_energyfb.sh $S/datasets/$NAME $COMMIT --worker
 - **Cost** (one core each): an Impact-T beam takes 23 min on a quiet box and up to ~65 min when the box is full; a Bmad row 10–25 min. Each row's Bmad stage starts as soon as its beam exists. With 32 workers, 100 new points (100 beams) take about 2–5 h.
 - **Watch:** `tail -f $S/data/$NAME/run.log` prints one line per beam and per row (`[impact] ok`, `[bmad 12/100] idx=00011 ok 1400s`).
 - **Stop:** `kill $(cat $S/data/$NAME/run.pid)`. The driver then stops its workers (and their Impact-T runs), removes `RUNNING.lock` and logs `stopped by SIGTERM`; nothing is left within ~10 s. With a scope, `systemctl --user stop "conformal-$NAME-*"` (quoted) does the same. Check with `pgrep -g $(cat $S/data/$NAME/run.pid)`: it lists the campaign's process group (driver, workers, Impact-T) and prints nothing once it is stopped.
-- **Resume:** run the same launch command again, with the same `COMMIT`. Only missing rows run, and finished Impact-T beams are reused. The driver refuses to resume if the data-defining config changed. Rows cut off by a stop run again from the start. Their leftover files in `scratch/` are harmless but end up in `SHA256SUMS`.
+- **Resume** (do not re-run the make line; it refuses an existing name). Launch again on the commit the campaign started with, read from its first launch record, so a clone that has moved on does not mix code versions:
+  ```bash
+  cd $S/twobunch-s2e-rl
+  NAME=query_2026-12-01_a
+  COMMIT=$($ENV/bin/python -c 'import json,sys; print(json.loads(open(sys.argv[1]).readline())["git_hash"])' $S/data/$NAME/runs.jsonl)
+  conformal/scripts/launch_campaign_energyfb.sh $S/datasets/$NAME $COMMIT --workers 32
+  ```
+  Only missing rows run, and finished Impact-T beams are reused. The driver refuses to resume if the data-defining config changed; it does not check the commit, which is why the line above reads it. Rows cut off by a stop run again from the start.
+- **Leftovers of a stop:** an Impact-T run cut off by a stop leaves its working folder `beams/<key>/tmp*/` (its `fort.*` files, ~20 MB), and Bmad rows leave files in `scratch/`. A finished beam never keeps a `tmp*` folder, so once the campaign is done, and before finalizing, remove them with `rm -rf $S/data/$NAME/beams/*/tmp*`. Otherwise they end up in `SHA256SUMS`; scratch files are harmless.
 - **Retry failed rows:** add `--retry-failed` (up to 3 attempts in total).
 - **Not editable after launch:** the points. A new or changed point set is a new `NAME`.
 
@@ -214,7 +228,7 @@ $ENV/bin/python $S/twobunch-s2e-rl/scripts/build_truth_table_2026-10-21.py \
     --table $S/processed/cal_${NAME}_mfff_P4096.h5 --treaty-point MFFF --workers 8
 ```
 
-Run the truth script from `$S`: it reads `data/<campaign>/` relative to the working directory.
+Run the truth script from `$S`: it reads `data/<campaign>/` relative to the working directory. Expect it to print `N / N rows with a spacing` (fewer only for rows that lost a bunch). From the wrong directory it does not fail: it writes NaN rows and prints `0 / N`.
 
 ## 4. Outputs
 
@@ -303,7 +317,7 @@ From fitting streaked DTOTR2 images (the E300 shift of 04-15 and the E331 shift 
 4. **L1.**
    - Machine readback: `KLYS:LI11:{11,21}:FB:FAST_PACT` (0 = crest). Fitted session offsets are +0.5 … +0.7° (E331) and +1.6 … +1.8° (E300).
    - Klystron phases drift by single-digit degrees per hour, and feedbacks hold the cavities.
-   - The witness bunch length is mostly an L1 reading (BC11 compresses it ~7×).
+   - The witness bunch length is mostly an L1 reading: BC11 sets most of its compression.
 5. **L2.**
    - The model's `L2PhaseSet` is a vector-sum phase. The machine's L2 scan moves only LI12–14 (27 klystrons, 5 fixed): 0.88–0.89 model degrees per scan degree for a uniform phase, 0.84–0.87 read as the vector sum. The fits' scan gains have a median of 0.82.
    - The BC14 bunch-length monitor's peak: E331 fits put it at model L2 −31.5°, on the simulation's drive minimum. E300 fits put it at −34.7°, 2.5° from that minimum (open).
@@ -311,7 +325,7 @@ From fitting streaked DTOTR2 images (the E300 shift of 04-15 and the E331 shift 
 6. **BC14 / BC20 setpoint offsets** are feedback-target errors, not RF amplitude errors. The images cannot measure them.
 7. **BC20 sextupoles and movers.**
    - The machine's mover setpoints are relative, with no absolute zero, and their sign against the model's offsets is unconfirmed.
-   - Sextupole vertical offsets put vertical dispersion on the screen (7.6–9.3 mm per mm of offset).
+   - Sextupole vertical offsets put vertical dispersion on the screen (several mm of dispersion per mm of offset).
    - The S2 x movers move the x-vs-energy bend strongly (83–164 µm per 100 µm).
    - Fitted S1EL sits at 890–980 kG, near the 5th percentile of training.
 8. **Gun phase.** Operators run the gun 20° from the witness's extinction. The model's −60.7° is a different convention, and the mapping is inferred, not known. The surrogate's gun-phase range is only ±0.5°.
@@ -320,7 +334,7 @@ From fitting streaked DTOTR2 images (the E300 shift of 04-15 and the E331 shift 
 11. **Data conventions.**
     - Bunch-length monitor (BLEN) levels are never comparable across runs or sessions; only within-run changes are.
     - The E331 TCAV sign pairing is reversed relative to E300.
-    - The fits' DTOTR2 images are the camera frame rotated −90°.
+    - In the fits' image figures, the fit's "+" TCAV sign is the camera's TCAV −90° setting (`xtcav-gpsr-tuning/docs/stageD3_log.md`, 11-02).
 12. **Horizontal phase space inside the bunches (open, 11-25).**
     - At the E331 states Bmad tracks a bend of x along z about as large as the witness is long. The surrogate has about two thirds of it, and Bmad itself is closer to the measured images without it.
     - This is most of the surrogate-vs-Bmad gap at E331: image distance 0.39, falling to 0.17 when both get the same horizontal phase space.
