@@ -230,16 +230,59 @@ def calibration_rows(cal: dict, seed: int, lkeys, llo, lhi, ikeys, ilo, ihi) -> 
             for j in range(n)]
 
 
+def read_points(path) -> list[dict]:
+    """Query points from a .csv (header = knob names) or a .json list of {knob: value}."""
+    path = Path(path)
+    if path.suffix == ".csv":
+        import csv
+        with open(path, newline="") as f:
+            return list(csv.DictReader(f))
+    return json.loads(path.read_text())
+
+
+def query_rows(q: dict, lkeys, llo, lhi, ikeys, ilo, ihi) -> list[dict]:
+    """Query design (ONBOARDING.md): one row per user-given point, in file order, one Impact-T beam per distinct
+    injector setting. A point sets exactly the swept knobs, plus optionally `tag` (kept as query_tag) and `linac_id`
+    (sets the row's Tao seed; default the row index). `fixed_knobs` are added to every row (the knobs training held
+    fixed). A point outside the box, or with a knob outside `band` {knob: [other, w]} (|knob - other| <= w: the band
+    training drew the right-side sextupoles in), still runs; the row records those knobs under `outside_box`."""
+    keys, low, high = list(lkeys) + list(ikeys), list(llo) + list(ilo), list(lhi) + list(ihi)
+    fixed = {k: float(v) for k, v in q.get("fixed_knobs", {}).items()}
+    if set(fixed) & set(keys):
+        raise ValueError(f"query design: fixed_knobs are swept: {sorted(set(fixed) & set(keys))}")
+    rows = []
+    for j, p in enumerate(read_points(q["points"])):
+        extra, missing = set(p) - set(keys) - {"tag", "linac_id"}, set(keys) - set(p)
+        if extra or missing:
+            raise ValueError(f"query point {j}: unknown keys {sorted(extra)}, missing knobs {sorted(missing)}")
+        x = {k: float(p[k]) for k in keys}
+        out = {k: x[k] for k, lo, hi in zip(keys, low, high) if not lo <= x[k] <= hi}
+        out.update({k: x[k] for k, (other, w) in q.get("band", {}).items() if abs(x[k] - x[other]) > w})
+        row = {"idx": j, "block": "query", "beam": "impact", "injector_point": f"q{j}",
+               "injector": {k: x[k] for k in ikeys}, "knobs": {**fixed, **{k: x[k] for k in lkeys}},
+               "linac_id": int(p["linac_id"]) if p.get("linac_id") not in (None, "") else j,
+               "linac_region": "query", "holdout": False}
+        if p.get("tag") not in (None, ""):
+            row["query_tag"] = str(p["tag"])
+        if out:
+            row["outside_box"] = out
+            print(f"  [warn] query point {j}: outside the training box / band: {out}", flush=True)
+        rows.append(row)
+    return rows
+
+
 def make_rows(cfg) -> list[dict]:
     des = cfg["design"]
     seed = int(des["seed"])
     lkeys, llo, lhi, lbase = resolve_sweep_set(cfg["linac_sweep_set"])
     ikeys, ilo, ihi, _ = resolve_sweep_set(cfg["injector_sweep_set"])
+    for block in ("calibration", "query"):
+        if block in des and set(des) - {"seed", block}:
+            raise ValueError(f"a {block} design has no other blocks (found {sorted(set(des) - {'seed', block})})")
     if "calibration" in des:
-        other = set(des) - {"seed", "calibration"}
-        if other:
-            raise ValueError(f"a calibration design has no other blocks (found {sorted(other)})")
         return calibration_rows(des["calibration"], seed, lkeys, llo, lhi, ikeys, ilo, ihi)
+    if "query" in des:
+        return query_rows(des["query"], lkeys, llo, lhi, ikeys, ilo, ihi)
     golden = injector_golden(ikeys)
     scale = float(des["injector"].get("box_scale", 1.0))
     ilo_s = [g - scale * (g - lo) for g, lo in zip(golden.values(), ilo)]
@@ -599,6 +642,7 @@ def bmad_task(args):
               "l2_topology": _CFG.get("l2_topology", "single"),
               **({"purpose": _CFG["purpose"]} if _CFG.get("purpose") else {}),
               **({"stratum": row["stratum"]} if "stratum" in row else {}),
+              **{k: row[k] for k in ("query_tag", "outside_box") if k in row},
               "pid": os.getpid(), "timestamp": time.time(),
               "bmad_random_seed": bmad_seed(_CFG, row), "git_hash": _CFG.get("_git_hash")}
     try:

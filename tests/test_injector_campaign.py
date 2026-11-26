@@ -374,6 +374,55 @@ def test_calibration_design_takes_no_other_blocks():
         ic.make_rows(cfg)
 
 
+def _query_cfg(points_path, **q):
+    return {"linac_sweep_set": "xtcav25_l0b25", "injector_sweep_set": "inj13f",
+            "design": {"seed": 7, "query": {"points": str(points_path), **q}}}
+
+
+def test_query_rows_from_csv_and_json(tmp_path):
+    keys, _, _, base = resolve_sweep_set("xtcav25_l0b25_inj13f")
+    lkeys = resolve_sweep_set("xtcav25_l0b25")[0]
+    p0, p1 = dict(base), {**base, "L1PhaseSet": -20.0}
+    (tmp_path / "p.json").write_text(json.dumps([p0, {**p1, "tag": "a", "linac_id": 5}]))
+    with open(tmp_path / "p.csv", "w") as f:
+        f.write(",".join(keys + ["tag", "linac_id"]) + "\n")
+        f.write(",".join([repr(float(p0[k])) for k in keys] + ["", ""]) + "\n")
+        f.write(",".join([repr(float(p1[k])) for k in keys] + ["a", "5"]) + "\n")
+    fixed = {"Q5FFkG": -72.19}
+    for name in ("p.json", "p.csv"):
+        rows = ic.make_rows(_query_cfg(tmp_path / name, fixed_knobs=fixed))
+        assert [r["idx"] for r in rows] == [0, 1] and {r["block"] for r in rows} == {"query"}
+        assert [r["linac_id"] for r in rows] == [0, 5]                 # default = row index
+        assert "query_tag" not in rows[0] and rows[1]["query_tag"] == "a"
+        assert rows[1]["knobs"] == {**fixed, **{k: float(p1[k]) for k in lkeys}}
+        assert {**rows[1]["knobs"], **rows[1]["injector"]} == {**fixed, **{k: float(p1[k]) for k in keys}}
+        assert len(ic.injector_points(rows)) == 1                     # same injector setting -> one beam
+        assert not any("outside_box" in r for r in rows)
+
+
+def test_query_rows_flag_points_outside_the_box_and_band(tmp_path):
+    base = resolve_sweep_set("xtcav25_l0b25_inj13f")[3]
+    band = {"S1ERkG": ["S1ELkG", 300.0]}
+    pts = [{**base, "L0BPhaseSet": -9.0}, {**base, "S1ERkG": base["S1ELkG"] + 400.0}]
+    (tmp_path / "p.json").write_text(json.dumps(pts))
+    rows = ic.make_rows(_query_cfg(tmp_path / "p.json", band=band))
+    assert rows[0]["outside_box"] == {"L0BPhaseSet": -9.0}            # recorded, not refused
+    assert rows[1]["outside_box"] == {"S1ERkG": base["S1ELkG"] + 400.0}
+
+
+def test_query_rows_refuse_unknown_or_missing_knobs(tmp_path):
+    base = resolve_sweep_set("xtcav25_l0b25_inj13f")[3]
+    for bad in ({**base, "L3PhaseSet": 0.0}, {k: v for k, v in base.items() if k != "drive_fraction"}):
+        (tmp_path / "p.json").write_text(json.dumps([bad]))
+        with pytest.raises(ValueError, match="query point 0"):
+            ic.make_rows(_query_cfg(tmp_path / "p.json"))
+    (tmp_path / "p.json").write_text(json.dumps([base]))
+    with pytest.raises(ValueError, match="fixed_knobs are swept"):
+        ic.make_rows(_query_cfg(tmp_path / "p.json", fixed_knobs={"L1PhaseSet": -20.0}))
+    with pytest.raises(ValueError, match="no other blocks"):
+        ic.make_rows({**_query_cfg(tmp_path / "p.json"), "design": {"seed": 7, "query": {}, "bridge": True}})
+
+
 def _cal_campaign(root, name, purpose):
     d = root / name
     d.mkdir()
