@@ -1,21 +1,21 @@
 # Onboarding: querying the FACET-II two-bunch simulator (Impact-T + Bmad)
 
-For Jessie (`jdong27` on `bend`) and her coding agent. This page explains how to run new points through the same start-to-end simulation that made the training data of the energy-feedback-frame surrogates. The new rows are full beams for conformal prediction. Owner of the setup: Ryan (`rwu4`). Bring him every question about physics, machine state or setup; do not settle those alone.
+For Jessie (`jdong27` on `bend`) and her coding agent. This page walks through running new points through the same start-to-end simulation that made the training data of the energy-feedback-frame surrogates, giving full beams for conformal prediction. The setup is Ryan's (`rwu4`); he is happy to help with anything here, especially questions about the physics or the machine.
 
-**The one idea.** A query is only useful if it comes from *the same simulator* as the training rows: same code, lattice, binaries, settings and reference files. That simulator is deterministic, so this can be checked bit for bit, and you do that check once (section 2.5). Anything that changes the physics makes a different simulator. That includes editing code under `src/twobunch_s2e_rl/sim/`, the lattice, the env, or the campaign's physics keys. Its rows are then not comparable with training, so don't.
+**Why the care about "the same simulator".** Query rows are most useful when they come from exactly the simulator the training rows came from: same code, lattice, binaries, settings and reference files. That simulator is deterministic, so this can be checked bit for bit, once (section 2.5). Edits to the code under `src/twobunch_s2e_rl/sim/`, the lattice, the env, or the campaign's physics keys would make a different simulator, whose rows no longer compare directly with training. If a change like that looks useful, it is worth talking it through with Ryan first.
 
-## 1. Rules
+## 1. Practical notes
 
-1. **Your own copies only.** Run as `jdong27`, from your own clones and env copy under `/home/jdong27/s2e`. Never write anything under `/home/rwu4` (reading is fine; everything there is world-readable).
-2. **CPU only, one thread per worker.** The launcher pins `OMP_NUM_THREADS=1`. Keep it that way: every training row and the reproduction check ran single-threaded, and multi-threaded Bmad has not been checked for identical output. No GPUs: GPU 0 runs Ryan's jobs and GPU 1 is reserved for Ryan.
-3. **Cores: up to 120 workers, only when the box is free.** `bend` has 128 cores and 503 GB and is shared with other users. Before every launch, run:
+1. **Your own copies.** Everything runs as `jdong27`, from your own clones and env copy under `/home/jdong27/s2e`. Files under `/home/rwu4` are only read (everything there is world-readable), so nothing of Ryan's is touched.
+2. **CPU, one thread per worker.** The launcher sets `OMP_NUM_THREADS=1`. Every training row and the reproduction check ran single-threaded, and multi-threaded Bmad has not been checked for identical output, so it is simplest to leave it at one. No GPUs are needed (both are in use by Ryan's jobs).
+3. **Sharing the box.** `bend` has 128 cores and 503 GB and is shared with other users. Up to 120 workers is fine when the box is free. A quick look before a launch shows whether it is:
    ```bash
    pgrep -u rwu4 -fa '[d]atagen.injector_campaign'; uptime; free -g
    ```
-   (The brackets stop the pattern from matching the shell that runs it.) If Ryan has a campaign running (the first command prints anything), or the load average is already high (above ~20), ask Ryan how many workers you may use before launching.
-4. **Calibration data, never training data.** Every query campaign is written with `purpose: calibration`. `surrogate/preprocess.py` refuses such campaigns in a training table unless `--calibration` is given. Never train a model or select one (hyperparameters, checkpoints) on these rows.
-5. **Failed rows are listed, not dropped.** A failed simulation is a row with `success: false`. `finalize_dataset.py` lists it with its knobs. How failures count is a method decision, to be made with Ryan.
-6. **Never edit a launcher or runner script while a run is using it.** Bash re-reads the script while it runs. Copy it to a new file instead.
+   (The brackets stop the pattern from matching the shell that runs it.) If Ryan has a campaign running (the first command prints something) or the load average is already high (above ~20), check with him on a worker count.
+4. **Calibration data.** Query campaigns are written with `purpose: calibration`, and `surrogate/preprocess.py` keeps such campaigns out of training tables unless `--calibration` is given. That keeps them usable as held-out data: they are not meant for training or for choosing models (hyperparameters, checkpoints).
+5. **Failed rows are kept.** A failed simulation is a row with `success: false`, and `finalize_dataset.py` lists it with its knobs. How failures enter the conformal method is an open choice, worth deciding together with Ryan.
+6. **Editing scripts during a run.** Bash re-reads a script while it runs it, so editing a launcher or runner that a run is using can break that run. Copying it to a new file first avoids that.
 
 ## 2. One-time setup
 
@@ -47,7 +47,7 @@ sha256sum FACET2-S2E/beams/2024-10-14_Impact_TwoBunch/2024-10-14_TwoBunch.h5   #
 
 ### 2.2 Env copy (exact binaries)
 
-The training rows were made in Ryan's conda env `bmad-qpad-20261023-clean`. It holds Bmad 20261023, pytao 1.3.3, impact-t 3.1.4 (`ImpactTexe`), distgen 2.1.7, lume-impact 0.10.1 and openpmd-beamphysics 0.16.4, all from conda-forge, plus `OpenPMD_to_Bmad` 0.1.0 installed by pip from `github.com/ericcropp/OpenPMD_to_Bmad` at commit `57a36f1`. Don't rebuild it from a package list: a fresh solve can pull different builds. Pack Ryan's env and unpack the exact files instead:
+The training rows were made in Ryan's conda env `bmad-qpad-20261023-clean`. It holds Bmad 20261023, pytao 1.3.3, impact-t 3.1.4 (`ImpactTexe`), distgen 2.1.7, lume-impact 0.10.1 and openpmd-beamphysics 0.16.4, all from conda-forge, plus `OpenPMD_to_Bmad` 0.1.0 installed by pip from `github.com/ericcropp/OpenPMD_to_Bmad` at commit `57a36f1`. Rebuilding it from a package list can pull different builds, so the steps below pack Ryan's env and unpack the exact files:
 
 ```bash
 python3 -m venv $S/cpvenv && $S/cpvenv/bin/pip install conda-pack
@@ -56,7 +56,7 @@ mkdir -p $ENV && tar -xf $S/env.tar -C $ENV && $ENV/bin/conda-unpack && rm $S/en
 echo $S/facet2-twobunch-cnf/src > $ENV/lib/python3.13/site-packages/twobunch_cnf_src.pth
 ```
 
-- Use a plain `.tar`. **Do not use `--format no-archive`:** on this env it silently stops after about 10k of 86k files and still exits 0.
+- A plain `.tar` works. **Avoid `--format no-archive`:** on this env it silently stops after about 10k of 86k files and still exits 0.
 - The last line repoints the env's path file from Ryan's working copy of facet2-twobunch-cnf to your pinned clone.
 - About 13 GB; about 5 min.
 - Check: `$ENV/bin/python -c "import twobunch_cnf, FACET2_S2E, pytao, impact, distgen"` runs without error.
@@ -69,7 +69,7 @@ The launcher runs each campaign in a systemd user scope capped at 350 GB, so a m
 loginctl enable-linger jdong27 ; loginctl show-user jdong27 -p Linger
 ```
 
-If that is refused (it may need an admin), the launcher runs without the cap and prints a note; runs then survive logout but have no memory limit. Memory per worker is modest (each worker process tracks one row and exits; the 2-worker test peaked at 1.9 GB in total). Still, never exceed the agreed worker count without a cap.
+If that is refused (it may need an admin), the launcher runs without the cap and prints a note; runs then survive logout but have no memory limit. Memory per worker is modest (each worker process tracks one row and exits; the 2-worker test peaked at 1.9 GB in total). Without the cap, keeping to modest worker counts is the safer choice.
 
 ### 2.4 Commit to pin
 
@@ -95,7 +95,7 @@ $ENV/bin/python conformal/scripts/repro_check.py compare $S/datasets/repro_check
 ```
 
 - **Pass:** `"pass": true` for all 4 rows (written to `$S/datasets/repro_check_jdong27/result.json`).
-- **Any other outcome:** stop and send Ryan the `result.json`.
+- **Anything else** means some part of the setup differs from the training simulator. Ryan can help find it from the `result.json`.
 - Ryan's session ran this exact path on 2026-11-25 (packed env copy, clones of the fork and of v0.1.0, these scripts); see section 9.
 
 ## 3. Making a query
@@ -121,7 +121,7 @@ $ENV/bin/python -c "from twobunch_s2e_rl.datagen.sweep_params import resolve_swe
 
  A point whose 13 injector knobs equal the baseline exactly reuses the golden beam and needs no Impact-T run.
 
-Every one of the 35 knobs must be present, and nothing else is accepted. A missing or unknown knob is an error. Write values at full precision (`repr(float)`), not rounded. Rounded values are other points: they make a new Impact-T beam and can land just outside the box. A point outside the training box, or outside the right-sextupole band, still runs; the row records those knobs under `outside_box` and a warning is printed. Rows with identical injector settings (the 13 injector knobs) share one Impact-T beam.
+The file needs all 35 knobs and nothing else; `make_query.py` stops with an error naming any missing or unknown knob. Full-precision values (`repr(float)`) work best: a rounded value is a slightly different point, which makes a new Impact-T beam and can land just outside the box. A point outside the training box, or outside the right-sextupole band, still runs; the row records those knobs under `outside_box` and a warning is printed. Rows with identical injector settings (the 13 injector knobs) share one Impact-T beam.
 
 | Knob | Unit | Box low | Box high | Baseline | Meaning |
 |---|---|---|---|---|---|
@@ -173,14 +173,14 @@ The surrogates were trained on the ~14.6k rows of `energyfb_stage1_2026-11-10` a
 Consequences seen so far:
 - In the uniform calibration set `energyfb_uniform_2026-11-16`, 99 % of rows have both sextupole strengths and movers wide, against 6 % of training rows. On that set the energy-feedback model's error bars on beam properties looked worse than `c_b3_ema`'s; on held-out training rows they are equal, so the difference was the draw. Analysis of 11-22: `/home/rwu4/photoinjector-rl/xtcav-gpsr-tuning/docs/stageG_latent_test.md`, "Why".
 - Losses grow toward the box edges. In stage 1, 14 % of the ±2 mm mover rows ended below 99 % transmission at XTCAVF (failures included), against 6 % of the ±1 mm rows; with the sextupole strengths also wide, 20 % and 14 %. In the uniform set 15 of 1000 rows failed (bunch lost at BC20 quads in the CSR calculation, all with both S1 sextupoles above mid-range), and 20 % of the successes have XTCAVF transmission below 0.99, against 8 % in stage 2c.
-- How exchangeable a query set is with any other set is a design choice of yours. Record how you drew the points next to the points file.
+- How exchangeable a query set is with any other set depends on how its points are drawn. A short note next to the points file on how they were drawn makes the datasets easier to compare later.
 
 ### 3.3 Make, launch, watch, stop, resume
 
 ```bash
 cd $S/twobunch-s2e-rl
 COMMIT=$(git rev-parse HEAD)
-NAME=query_2026-12-01_a                # one name per campaign; never reuse
+NAME=query_2026-12-01_a                # a new name for each campaign
 $ENV/bin/python conformal/scripts/make_query.py --name $NAME --points $S/points/$NAME.csv \
     --datasets-root $S/datasets --data-root $S/data --workers 32
 conformal/scripts/launch_campaign_energyfb.sh $S/datasets/$NAME $COMMIT --workers 32
@@ -192,7 +192,7 @@ conformal/scripts/launch_campaign_energyfb.sh $S/datasets/$NAME $COMMIT --worker
 - **Cost** (one core each): an Impact-T beam takes 23 min on a quiet box and up to ~65 min when the box is full; a Bmad row 10–25 min. Each row's Bmad stage starts as soon as its beam exists. With 32 workers, 100 new points (100 beams) take about 2–5 h.
 - **Watch:** `tail -f $S/data/$NAME/run.log` prints one line per beam and per row (`[impact] ok`, `[bmad 12/100] idx=00011 ok 1400s`).
 - **Stop:** `kill $(cat $S/data/$NAME/run.pid)`. The driver then stops its workers (and their Impact-T runs), removes `RUNNING.lock` and logs `stopped by SIGTERM`; nothing is left within ~10 s. With a scope, `systemctl --user stop "conformal-$NAME-*"` (quoted) does the same. Check with `pgrep -g $(cat $S/data/$NAME/run.pid)`: it lists the campaign's process group (driver, workers, Impact-T) and prints nothing once it is stopped.
-- **Resume** (do not re-run the make line; it refuses an existing name). Launch again on the commit the campaign started with, read from its first launch record, so a clone that has moved on does not mix code versions:
+- **Resume** (the make line is not needed again; it refuses an existing name). Launch again on the commit the campaign started with, read from its first launch record, so a clone that has moved on does not mix code versions:
   ```bash
   cd $S/twobunch-s2e-rl
   NAME=query_2026-12-01_a
@@ -303,7 +303,7 @@ What the rows mean physically, and choices to know about when you read them. Eac
 
 - **Only the energy-feedback-frame models** (sweep set `xtcav25_l0b25_inj13f`, MFFF output) were trained on this simulator: `with2abc_tw512_long` (bundle `c_h_long_ema`) and its successors in `/home/rwu4/photoinjector-rl/twobunch-s2e-rl/trained/energyfb_stage1_mfff_*`.
 - **The deployed `c_b3_ema` is not one of them.** It and the `narrow_uniform_2026-11-06` set come from the old frame (no energy feedback, Bmad 20250811), so these rows are not calibration data for it.
-- **Model state is moving.** The beam latent (11-23/24) was found to be a shortcut: a KL-weight-100 fine-tune or a no-latent model brings the 6D region score to `c_b3_ema`'s level, and a 148k-step no-latent model may become the incumbent. Current state: `xtcav-gpsr-tuning/docs/stageG_latent_test.md`. Ask Ryan which model to calibrate.
+- **The current model.** Since 11-25 the incumbent is the retrain without the beam latent, `with2abc_tw512_long_nolatent` (bundle `xtcav-gpsr-tuning/models/c_h_long_nolatent_ema`). The latent had turned out to be a shortcut, and without it the 6D region score is at `c_b3_ema`'s level. The earlier `with2abc_tw512_long` (bundle `c_h_long_ema`) is kept unchanged. Background: `xtcav-gpsr-tuning/docs/stageG_latent_test.md`. Which model suits the paper is a good thing to settle with Ryan.
 - **Compare like with like.** Use the 90 % core emittance and full-rms σz on both sides. Surrogate tables resample to 4096 particles per bunch, against 50k here; even on its training rows the core emittance has a 4–6 % particle-noise floor.
 - **Charge share:** if your score uses per-bunch charge, apply the formula in 7.1 to the surrogate's inputs.
 
@@ -341,16 +341,14 @@ From fitting streaked DTOTR2 images (the E300 shift of 04-15 and the E331 shift 
     - Expect x–z correlations to be the surrogate's weakest beam property, worst at strong compression.
 13. **TCAV-off images (11-25).** The measured beam bends less in x over energy than Bmad's at the fitted states (~120 µm rms against 160–180). The fits' earlier row correction hid this; since 11-25 Ryan has decided on no row correction for either day, and E300 refitted that way matches the measured bend.
 
-## 8. Asking Ryan
+## 8. Talking to Ryan
 
-Bring him, as questions with your evidence:
-- any machine-state or machine-to-model choice;
-- which model to calibrate;
-- how failed rows count;
+Ryan knows the machine side and the history behind most of the choices above, so these are good to bring to him, ideally with what you found:
+- machine-state or machine-to-model questions (anything in section 7);
+- which surrogate to calibrate;
+- how failed rows should count;
 - worker counts when the box is busy;
 - anything that seems to need a physics or code change.
-
-He decides those; an agent does not.
 
 ## 9. Verified on 2026-11-25
 
