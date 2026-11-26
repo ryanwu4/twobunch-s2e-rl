@@ -18,7 +18,7 @@ F2_SHA=49f8a63b3a0bcb2255b6ad61cb1d5ac807b0e784
 if [ "$(git -C "$F2" rev-parse HEAD)" != "$F2_SHA" ] || [ -n "$(git -C "$F2" status --porcelain)" ]; then
   echo "FACET2-S2E checkout $F2 is not clean at $F2_SHA"; exit 1
 fi
-SHA=$(git -C "$REPO" rev-parse "$SHA")
+SHA=$(git -C "$REPO" rev-parse --verify "$SHA^{commit}")
 WT=$REPO/.worktrees/conformal_run_${SHA:0:10}
 [ -d "$WT" ] || git -C "$REPO" worktree add --detach "$WT" "$SHA"
 OUT=$("$ENV/bin/python" -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['output_dir'])" "$DS/campaign.yaml")

@@ -48,6 +48,7 @@ import json
 import multiprocessing
 import queue
 import random
+import signal
 import sys
 import time
 import traceback
@@ -786,6 +787,8 @@ def run(cfg, workers: int, retry_failed: bool = False, force_resume: bool = Fals
                                            "dirty": git_state(facet2_root())["git_dirty"]},
                             "versions": software_versions()}, default=str) + "\n")
     cfg = {**cfg, "_git_hash": gs.get("git_hash")}
+    # kill / systemctl stop: leave through the pool's context manager, which terminates the workers
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped by SIGTERM; rerun to resume"))
     try:
         _run(cfg, workers, out, retry_failed, idle_timeout_s, sim_inj)
     finally:
