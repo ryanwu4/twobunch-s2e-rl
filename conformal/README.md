@@ -11,7 +11,7 @@ Calibration datasets for conformal prediction on the two-bunch CNF surrogates: t
 | `datasets/<name>/SHA256SUMS`, `datasheet.json` | Written by `finalize_dataset.py` when the campaign is done |
 | `datasets/repro_check_<date>/result.json` | Training rows re-run with the calibration code; must match bit for bit |
 | `results.jsonl`, `RESULTS.md` | Results log (below) |
-| `scripts/` | `check_design.py`, `launch_campaign.sh` (old frame, env bmad-qpad-dev), `launch_campaign_energyfb.sh` (energy-feedback frame, env bmad-qpad-20261023-clean, memory-capped scope), `repro_check.py`, `finalize_dataset.py` |
+| `scripts/` | `check_design.py`, `launch_campaign.sh` (old frame, env bmad-qpad-dev), `launch_campaign_energyfb.sh` (energy-feedback frame, env bmad-qpad-20261023-clean, memory-capped scope), `repro_check.py`, `finalize_dataset.py`, `make_query.py` (query campaigns at given points, see `ONBOARDING.md`) |
 | `data/<name>/` | Simulation output (gitignored), at `/home/rwu4/photoinjector-rl/twobunch-s2e-rl/conformal/data/` |
 
 ## Making a dataset
@@ -20,6 +20,10 @@ Calibration datasets for conformal prediction on the two-bunch CNF surrogates: t
 2. Run `check_design.py` and commit its `design_check.json`.
 3. Launch the campaign and its reproduction check with `launch_campaign.sh` (or `launch_campaign_energyfb.sh` for the energy-feedback frame), which runs a worktree pinned to the given commit.
 4. When the campaign is done, run `finalize_dataset.py`. It writes the checksums and the datasheet, which lists every failed row. `--freeze` then makes the data read-only, and `--verify` re-checks the checksums at any time.
+
+## Queries
+
+Campaigns at user-given points (`design.query`), simulated as the energy-feedback-frame training data, are made with `make_query.py` and launched with `launch_campaign_energyfb.sh`, which also runs from another user's clone, env copy and FACET2-S2E checkout. Set-up, conventions and the subtleties found in the fits: `ONBOARDING.md` at the repo root.
 
 ## Rules
 

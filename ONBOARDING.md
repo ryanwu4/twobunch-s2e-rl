@@ -1,0 +1,318 @@
+# Onboarding: querying the FACET-II two-bunch simulator (Impact-T + Bmad)
+
+For Jessie (`jdong27` on `bend`) and her coding agent. This page explains how to run new points through the same start-to-end simulation that made the training data of the energy-feedback-frame surrogates. The new rows are full beams for conformal prediction. Owner of the setup: Ryan (`rwu4`). Bring him every question about physics, machine state or setup; do not settle those alone.
+
+**The one idea.** A query is only useful if it comes from *the same simulator* as the training rows: same code, lattice, binaries, settings and reference files. That simulator is deterministic, so this can be checked bit for bit, and you do that check once (section 2.5). Anything that changes the physics makes a different simulator. That includes editing code under `src/twobunch_s2e_rl/sim/`, the lattice, the env, or the campaign's physics keys. Its rows are then not comparable with training, so don't.
+
+## 1. Rules
+
+1. **Your own copies only.** Run as `jdong27`, from your own clones and env copy under `/home/jdong27/s2e`. Never write anything under `/home/rwu4` (reading is fine; everything there is world-readable).
+2. **CPU only, one thread per worker.** The launcher pins `OMP_NUM_THREADS=1`. Keep it that way: every training row and the reproduction check ran single-threaded, and multi-threaded Bmad has not been checked for identical output. No GPUs: GPU 0 runs Ryan's jobs and GPU 1 is reserved for Ryan.
+3. **Cores: up to 120 workers, only when the box is free.** `bend` has 128 cores and 503 GB and is shared with other users. Before every launch, run:
+   ```bash
+   pgrep -u rwu4 -fa injector_campaign; uptime; free -g
+   ```
+   If Ryan has a campaign running (the first command prints anything), or the load average is already high (above ~20), ask Ryan how many workers you may use before launching.
+4. **Calibration data, never training data.** Every query campaign is written with `purpose: calibration`. `surrogate/preprocess.py` refuses such campaigns in a training table unless `--calibration` is given. Never train a model or select one (hyperparameters, checkpoints) on these rows.
+5. **Failed rows are listed, not dropped.** A failed simulation is a row with `success: false`. `finalize_dataset.py` lists it with its knobs. How failures count is a method decision, to be made with Ryan.
+6. **Never edit a launcher or runner script while a run is using it.** Bash re-reads the script while it runs. Copy it to a new file instead.
+
+## 2. One-time setup
+
+All commands assume these variables. Set them in every shell; adding them to `~/.bashrc` is easiest.
+
+```bash
+S=/home/jdong27/s2e
+ENV=$S/env
+export TWOBUNCH_SIM_ENV=$ENV FACET2_S2E_ROOT=$S/FACET2-S2E
+export PYTHONPATH=$S/twobunch-s2e-rl/src:$S/FACET2-S2E/src
+```
+
+### 2.1 Clones (pinned)
+
+```bash
+mkdir -p $S && cd $S
+git clone --branch dev/2026-10-13 https://github.com/ryanwu4/twobunch-s2e-rl.git
+git clone --branch no-l1xf-wake https://github.com/ryanwu4/FACET2-S2E.git    # git-lfs fetches the golden beam
+git clone https://github.com/ryanwu4/facet2-twobunch-cnf.git && git -C facet2-twobunch-cnf checkout v0.1.0
+git -C FACET2-S2E rev-parse HEAD     # must print 49f8a63b3a0bcb2255b6ad61cb1d5ac807b0e784
+sha256sum FACET2-S2E/beams/2024-10-14_Impact_TwoBunch/2024-10-14_TwoBunch.h5   # b8d48846...0ed4ef
+```
+
+- **FACET2-S2E** is slaclab's start-to-end repo, upstream `361671f`, plus two commits on Ryan's fork: no X-band wake on L1XF (that cavity is not installed on the machine), and a `tao.init` that the newer Bmad accepts. The launcher refuses to run unless this checkout is clean at `49f8a63`.
+- **facet2-twobunch-cnf** is imported only for `twobunch_cnf.beam_io.split_bunches`. Tag `v0.1.0` has it.
+- **twobunch-s2e-rl:** the launcher checks out a pinned worktree of whichever commit you name, so pulling later never changes a running campaign.
+
+### 2.2 Env copy (exact binaries)
+
+The training rows were made in Ryan's conda env `bmad-qpad-20261023-clean`. It holds Bmad 20261023, pytao 1.3.3, impact-t 3.1.4 (`ImpactTexe`), distgen 2.1.7, lume-impact 0.10.1 and openpmd-beamphysics 0.16.4, all from conda-forge, plus `OpenPMD_to_Bmad` 0.1.0 installed by pip from `github.com/ericcropp/OpenPMD_to_Bmad` at commit `57a36f1`. Don't rebuild it from a package list: a fresh solve can pull different builds. Pack Ryan's env and unpack the exact files instead:
+
+```bash
+python3 -m venv $S/cpvenv && $S/cpvenv/bin/pip install conda-pack
+$S/cpvenv/bin/conda-pack -p /home/rwu4/miniconda3/envs/bmad-qpad-20261023-clean -o $S/env.tar
+mkdir -p $ENV && tar -xf $S/env.tar -C $ENV && $ENV/bin/conda-unpack && rm $S/env.tar
+echo $S/facet2-twobunch-cnf/src > $ENV/lib/python3.13/site-packages/twobunch_cnf_src.pth
+```
+
+- Use a plain `.tar`. **Do not use `--format no-archive`:** on this env it silently stops after about 10k of 86k files and still exits 0.
+- The last line repoints the env's path file from Ryan's working copy of facet2-twobunch-cnf to your pinned clone.
+- About 13 GB; about 5 min.
+- Check: `$ENV/bin/python -c "import twobunch_cnf, FACET2_S2E, pytao, impact, distgen"` runs without error.
+
+### 2.3 Lingering (so a run survives logout inside its memory cap)
+
+The launcher runs each campaign in a systemd user scope capped at 350 GB, so a memory overrun stops only that campaign and not the box. A user scope ends at logout unless lingering is on:
+
+```bash
+loginctl enable-linger jdong27 ; loginctl show-user jdong27 -p Linger
+```
+
+If that is refused (it may need an admin), the launcher runs without the cap and prints a note; runs then survive logout but have no memory limit. Memory per worker is modest (each worker process tracks one row and exits; the 2-worker test peaked at 1.9 GB in total). Still, never exceed the agreed worker count without a cap.
+
+### 2.4 Commit to pin
+
+```bash
+COMMIT=$(git -C $S/twobunch-s2e-rl rev-parse HEAD)
+```
+
+### 2.5 Reproduction check (once, before any real query)
+
+This re-runs 4 rows of the training campaign `energyfb_stage2c_2026-11-12`: a full-box injector row, an operating-region row with ±2 mm movers, a golden-injector row and a held-out row. It requires every number and every particle to be bit-identical to Ryan's originals.
+
+```bash
+cd $S/twobunch-s2e-rl
+$ENV/bin/python conformal/scripts/make_query.py --repro-check --name repro_check_jdong27 \
+    --datasets-root $S/datasets --data-root $S/data --workers 4
+conformal/scripts/launch_campaign_energyfb.sh $S/datasets/repro_check_jdong27 $COMMIT --workers 4
+# ~35 min on a quiet box, longer under load (3 Impact-T beams, then 4 Bmad rows); progress in $S/data/repro_check_jdong27/run.log
+$ENV/bin/python conformal/scripts/repro_check.py compare $S/datasets/repro_check_jdong27 \
+    --source /home/rwu4/photoinjector-rl/twobunch-s2e-rl/data/energyfb_stage2c_2026-11-12
+```
+
+- **Pass:** `"pass": true` for all 4 rows (written to `$S/datasets/repro_check_jdong27/result.json`).
+- **Any other outcome:** stop and send Ryan the `result.json`.
+- Ryan's session ran this exact path on 2026-11-25 (packed env copy, clones of the fork and of v0.1.0, these scripts); see section 9.
+
+## 3. Making a query
+
+### 3.1 Points file
+
+A `.csv` whose header is the 35 knob names below (exact strings, any column order), one row per point. A `.json` list of `{knob: value}` dicts also works. Two optional columns:
+- `tag`: your label, kept in the row as `query_tag`.
+- `linac_id`: sets the row's Bmad random seed, `seed·10007 + linac_id + 1`; the default is the row index. With ISR fluctuations off the seed does not change the output: two training rows re-run with other seeds came out bit-identical (section 9). Leave it at the default.
+
+"Reference" is the box centre for the 22 linac / BC20 knobs and the golden 2024-10-14 value for the 13 injector knobs (not the box centre there).
+
+Every one of the 35 knobs must be present, and nothing else is accepted. A missing or unknown knob is an error. Write values at full precision (`repr(float)`), not rounded. A point outside the training box, or outside the right-sextupole band, still runs; the row records those knobs under `outside_box` and a warning is printed. Rows with identical injector settings (the 13 injector knobs) share one Impact-T beam.
+
+| Knob | Unit | Box low | Box high | Reference | Meaning |
+|---|---|---|---|---|---|
+| `L1PhaseSet` | deg | −27.5 | −16.5 | −21.5 | L1 RF phase (0 = crest, negative = chirp for compression) |
+| `L2PhaseSet` | deg | −52 | −26 | −39 | L2 **vector-sum** phase. LI11 is on crest and LI12–14 sit at the one phase that gives this sum (`l2_topology: split`) |
+| `BC14EnergyOffset` | eV | −22.5e6 | 22.5e6 | 0 | offset of the BC14 energy feedback's target from the bend energy (±0.5 %) |
+| `BC20EnergyOffset` | eV | −30e6 | 30e6 | 0 | the same for BC20 (±0.3 %) |
+| `S1ELkG`, `S2ELkG`, `S3ELkG` | kG | 300 / −4400 / −2000 | 2300 / −1500 / −200 | 1400 / −3200 / −1150 | BC20 left sextupole strengths (centres = 04-15 machine readbacks) |
+| `S1ERkG`, `S2ERkG`, `S3ERkG` | kG | 0 / −4700 / −2300 | 2600 / −1200 / 100 | as left | right sextupoles; **training always had right = left ± 300** (band) |
+| `Q19851kG`, `Q19871kG` | kG | −71.42 / 37.40 | −56.11 / 47.60 | −63.76 / 42.50 | LI19 launch quads (±12 %) |
+| `S1EL_xOffset` … `S1ER_yOffset` (8) | **m** | −0.002 | 0.002 | 0 | sextupole mover offsets x/y of S1EL, S2EL, S2ER, S1ER |
+| `Q6EkG` | kG | −149 | −141 | −142.271 | BC20 quad Q6E |
+| `L0BPhaseSet` | deg | −17 | −10 | −13 | L0B phase (machine readback −13; old golden −15 "by eye") |
+| `laser_timing_ps` | ps | −0.3 | 0.3 | 0 | common laser-to-RF timing, both pulses (+ = later) |
+| `GUNF:rf_field_scale` | V/m scale | 4.8351e7 | 4.8837e7 | 4.8594e7 | gun amplitude (±0.5 %) |
+| `GUNF:theta0_deg` | deg | −61.2 | −60.2 | −60.7 | gun phase (Impact-T convention, see 7.8) |
+| `distgen:t_dist:dists:d2:avg_t:value` | ps | 6.5 | 12 | 9 | **cathode delay** of the drive pulse after the witness pulse |
+| `drive_fraction` | – | 0.64 | 0.80 | 0.75 | drive pulse **peak-height** weight, *not* the charge share (see 7.1) |
+| `distgen:total_charge:value` | pC | 1400 | 2300 | 1600 | total charge leaving the cathode |
+| `L0AF_phase_offset_deg` | deg | −0.25 | 0.25 | 0 | added to the pinned L0AF phase |
+| `SOL10111:solenoid_field_scale` | – | −0.248625 | −0.238875 | −0.24375 | gun solenoid (negative; ±2 %) |
+| `distgen:r_dist:sigma_xy:value` | mm | 1.4602 | 1.5198 | 1.49 | laser spot rms |
+| `distgen:r_dist:truncation_radius:value` | mm | 2.4696 | 2.5704 | 2.52 | laser spot truncation |
+| `distgen:start:MTE:value` | meV | 360 | 440 | 400 | cathode mean transverse energy |
+| `distgen:t_dist:dists:d1:sigma_t:value` | ps | 1.1 | 2.3 | 1.17 | witness laser pulse rms length |
+| `distgen:t_dist:dists:d2:sigma_t:value` | ps | 1.1 | 2.8 | 1.17 | drive laser pulse rms length |
+
+**Held fixed in every row** (`make_query.py` adds them from the training rows; not settable):
+- the final-focus quads and correctors at their pilot values: `Q5FFkG −72.19`, `Q4FFkG −81.25`, `Q3FFkG 99.23`, `XC1FFkG 0.072774`, `YC1FFkG 0.0849`, `YC2FFkG −0.039703`, `XC3FFkG 0.021586`;
+- every other lattice setting at the 2024-10-14 two-bunch baseline (`FACET2-S2E/setLattice_configs/2024-10-14_twoBunch_baseline.yml`), with LI19 quads and asymmetric sextupoles as knobs (above);
+- injector settings not in the table at the 2024-10-14 golden beam's values.
+
+The final-focus settings only affect XTCAVF and PENT. The surrogates' output plane MFFF sits before them.
+
+### 3.2 Training distribution is not the box
+
+The surrogates were trained on the ~14.6k rows of `energyfb_stage1_2026-11-10` and `energyfb_stage2{a,b,c}_2026-11-12`, drawn as follows:
+
+| Inputs | How training drew them |
+|---|---|
+| L1 / L2 | 50 % near the measured scans (L1 −26 … −19.5°; L2 −45 … −32° in stage 1, −47 … −34° in stage 2), 50 % over the whole box |
+| Left sextupole strengths | 80 % near the 04-15 readbacks (S1EL 1000–1700, S2EL −3600 … −2800, S3EL −1300 … −1000 kG), 20 % whole box |
+| Right sextupoles | always left + U(−300, 300) kG |
+| Movers | 70 % within ±1 mm, 30 % within ±2 mm |
+| L0B phase, BC14 / BC20 setpoints, LI19 quads, Q6E | whole box |
+| Injector (per Impact-T beam) | half Latin hypercube over the whole box; half with five beam-shape inputs in the operating region (witness pulse 1.4–2.1 ps, drive pulse 1.8–2.5 ps, delay 7–11.5 ps, charge 1500–2250 pC, drive fraction 0.68–0.76) |
+| Golden-injector rows | in stage 2, 22 % of the rows were also run at the golden injector (1.17 / 1.17 ps pulses, 9 ps, 1600 pC, fraction 0.75) with the same linac settings and seed: 2,112 rows, ~14 % of all |
+
+Consequences seen so far:
+- In the uniform calibration set `energyfb_uniform_2026-11-16`, 99 % of rows have both sextupole strengths and movers wide, against 5 % of training rows. On that set the energy-feedback model's error bars on beam properties looked worse than `c_b3_ema`'s; on held-out training rows they are equal, so the difference was the draw. Analysis of 11-22: `/home/rwu4/photoinjector-rl/xtcav-gpsr-tuning/docs/stageG_latent_test.md`, "Why".
+- Losses grow toward the box edges. In stage 1, 11.6 % of the ±2 mm mover rows ended below 99 % transmission, against 4.5 % of the ±1 mm rows. In the uniform set 15 of 1000 rows failed (bunch lost at BC20 quads in the CSR calculation, all with both S1 sextupoles above mid-range), and 20 % of the successes have XTCAVF transmission below 0.99, against 8 % in stage 2c.
+- How exchangeable a query set is with any other set is a design choice of yours. Record how you drew the points next to the points file.
+
+### 3.3 Make, launch, watch, stop, resume
+
+```bash
+cd $S/twobunch-s2e-rl
+NAME=query_2026-12-01_a                # one name per campaign; never reuse
+$ENV/bin/python conformal/scripts/make_query.py --name $NAME --points $S/points/$NAME.csv \
+    --datasets-root $S/datasets --data-root $S/data --workers 32
+conformal/scripts/launch_campaign_energyfb.sh $S/datasets/$NAME $COMMIT --workers 32
+```
+
+- **What `make_query.py` writes:**
+  - `$S/datasets/$NAME/` gets `campaign.yaml` (stage 2c's physics key by key, with only design, saved planes, purpose, name, output dir and workers changed), a copy of the points file, and `design_check.json` (checksums, number of Impact-T beams, rows outside the box).
+  - `$S/data/$NAME/` gets `manifest.json` (one row per point), `l0af_reference.json` and the golden-injector beam, both copied from stage 2c and not regenerated.
+- **Cost** (one core each): an Impact-T beam takes 23 min on a quiet box and up to ~65 min when the box is full; a Bmad row 10–25 min. Each row's Bmad stage starts as soon as its beam exists. With 32 workers, 100 new points (100 beams) take about 2–5 h.
+- **Watch:** `tail -f $S/data/$NAME/run.log` prints one line per beam and per row (`[impact] ok`, `[bmad 12/100] idx=00011 ok 1400s`).
+- **Stop:** `kill $(cat $S/data/$NAME/run.pid)` (or `systemctl --user stop` the `conformal-$NAME-*` scope).
+- **Resume:** run the same launch command again. Only missing rows run, and finished Impact-T beams are reused. The driver refuses to resume if the data-defining config changed.
+- **Retry failed rows:** add `--retry-failed` (up to 3 attempts in total).
+- **Not editable after launch:** the points. A new or changed point set is a new `NAME`.
+
+### 3.4 Finish a campaign
+
+```bash
+$ENV/bin/python conformal/scripts/finalize_dataset.py $S/datasets/$NAME            # SHA256SUMS + datasheet.json
+$ENV/bin/python conformal/scripts/finalize_dataset.py $S/datasets/$NAME --freeze   # then read-only
+$ENV/bin/python conformal/scripts/finalize_dataset.py $S/datasets/$NAME --verify   # re-check any time
+```
+
+The datasheet lists failed and missing rows, attempts, median timings and every launch's software versions.
+
+For the MFFF table format the surrogates use (4096 particles per bunch, as for `energyfb_uniform_2026-11-16`), see `conformal/README.md`. It has the exact `preprocess --calibration` and truth-table commands; run them with `--data-root $S/data`.
+
+## 4. Outputs
+
+```
+$S/data/$NAME/
+  campaign.json          what was run: config, fixed settings, l0af reference, golden-beam checksum, git hashes
+  manifest.json          the rows (knobs, linac_id, query_tag, outside_box)
+  manifest_meta.json     config hash (resume guard);  runs.jsonl: one line per launch (versions, git state)
+  sample_00000.json      one per row: knobs, success / error, injector record, specs at 19 elements
+  sample_00000_MFFF.h5   full beams (openPMD-beamphysics ParticleGroup), also _XTCAVF.h5, _PENT.h5
+  beams/<key>/           Impact-T beam at L0AFEND per distinct injector setting (+ injector_info.json)
+  run.log, run.pid, scratch/
+```
+
+### 4.1 Row json
+
+- **Inputs:** `knobs` holds the 35 inputs plus the 7 fixed final-focus settings; `linac_knobs` and `injector_settings` are the two halves.
+- **Outcome:** `success`, `error` (traceback) and `attempts`.
+- **Seed:** `bmad_random_seed`.
+- **Injector record:**
+  - `injector`: `cache_key`, `dt_l0afend_ps` (the arrival-time shift kept from the injector, 5.4), and `n_drive` / `n_witness`;
+  - `injected_charge_nC`: `{drive, witness}`;
+  - `n_in`: macroparticles into Bmad (50,000 at the cathode, fewer if some were lost in Impact-T).
+- **Feedback records:** `energy_feedback` (targets, per-section scales and residuals before correction) and `l2_split` (the L2 phases used).
+- **`specs[element]`**, at the 19 recorded elements: `ENDDL10`, `BL11356`, `BL14888`, `BEGBC20`, `IM2452`, `BL20_4`, `MFFF`, `XTCAVF`, `PENT`, `PR10571`, `BX0FBEG`, `BC11CBEG`, `ENDL2F`, `BEGBC14_1`, `ENDL3F_2`, `S1EL#1`, `S2EL#1`, `S2ER#1`, `S1ER#1`.
+
+| Spec key | Definition |
+|---|---|
+| `transmission_total`, `n_live_total`, `n_live_drive`, `n_live_witness` | live macroparticles / `n_in`; counts per bunch |
+| `sigma_z_rms_drive`, `_witness`, `_total` | **full rms** of z [m]: **the bunch-length standard** |
+| `PDrive_norm_emit_x` (…`_y`, `PWitness_…`) | normalized emittance of the **90 % core**, `P.twiss(fraction=0.9)` [m]: **the emittance standard**. Not the full-beam `P['norm_emit_x']`, which is up to ~10× larger |
+| `P…_emitSI90_x/y` | another emittance (virtual quad scan of 90 % smallest-interval sizes); not the standard |
+| `P…_sigmaSI90_x/y/xp/yp/energy/z` | sigma implied by the smallest interval holding 90 % (Gaussian-equivalent); z from `t·3e8` |
+| `P…_median_x/y/xp/yp/energy` | medians per bunch |
+| `P…_zCentroid` | median of `t·3e8` [m] (note c = 3e8 here) |
+| `bunchSpacing` | `PWitness_zCentroid − PDrive_zCentroid` [m]; computed from t, so positive = witness arrives later. The order can flip through the chicanes ("crossing") |
+| `transverseCentroidOffset` | distance between the bunches' median (x, y) [m] |
+| `P…_BMAG_x/y`, `…_sliced_BMAG_*` | against the golden Twiss; only at PR10571, BEGBC20, MFFF, PENT |
+| `P…_charge_nC`, `charge_C`, `mean_energy_eV`, `mean_x_m`, `mean_y_m` | per bunch / whole beam |
+
+A row whose witness is entirely lost has no `PWitness_*` keys. A fully lost beam has `n_live_total: 0`.
+
+### 4.2 Beam files (the conventions everything downstream relies on)
+
+- **Lost particles are removed** (Bmad status ≠ 1 dropped), so counts fall along the beamline.
+- **Two bunches, told apart by weight.** Each macroparticle has weight 1.001·q (drive) or 0.999·q (witness): two unique weights, drive = the higher, ratio 1.002002. Split with `np.unique(P.weight)` or `twobunch_cnf.beam_io.split_bunches(P)` (returns `(drive, witness)`; witness `None` if lost).
+- **The charge split lives in the particle counts,** not in the weights: distgen launches the two pulses with particle numbers proportional to their charges.
+- **z and t:** `z = −c·(t − ⟨t⟩_w)` at each saved plane (weighted mean). `t` is absolute on Bmad's clock, so a head-tail order or an arrival shift is in `t`.
+- **XTCAVF** is the exit of the transverse deflecting cavity with the streak **off**. MFFF is the surrogates' output plane. PENT depends on the fixed final-focus settings.
+- **Identical inputs give an identical beam.** The cathode sampling is Hammersley (quasi-random, fixed by the settings) and ISR fluctuations are off. Re-running a point gives no replicate: the simulator has no run-to-run noise, and macroparticle shot noise is frozen per point.
+
+## 5. The simulation set-up baked into every row (the "energy-feedback frame")
+
+What the rows mean physically, and choices to know about when you read them. Each item was decided or found during the fits; the dates are when.
+
+1. **Chain.** Cathode: distgen, two Gaussian laser pulses. Then Impact-T through gun, L0A and L0AF to L0AFEND (s = 4.127 m), with space charge, 50k particles, grid 64. Then Bmad/Tao on the FACET2-S2E lattice from L0AFEND to PENT: L0B, DL10, L1, BC11, L2, BC14, L3, BC20, final focus.
+2. **Bmad 20261023.** Bmad 20250811 had a defect: its 1D CSR blew the beam up in BC20 whenever the beam and Tao's reference orbit did not coincide through the chicanes (found 11-10). Rows made on the old build in this frame are invalid past BEGBC20.
+3. **Design energy reference (11-10).** L0B's lattice voltage is solved per row so that the reference momentum is 125 MeV at BX0FBEG, then 335 / 4500 / 10000 MeV at BC11 / BC14 / BC20. Bmad's reference otherwise starts at 64.0 MeV, while Impact-T delivers 68.2 MeV.
+4. **Beam energy feedback ("cavity" mode).** Section by section (L0B → BX0FBEG, L1 → BC11CBEG, L2 → ENDL2F, L3 → ENDL3F_2), the tracked beam's mean momentum is put on the design energy plus the BC14 / BC20 setpoint offsets. This is done by scaling the cavities' `GRADIENT_ERR`; magnets and the reference stay at design. Without it, wakes leave the beam 1–2 % low in energy. The DAQ shows the machine's dispersive BPMs held at zero, so the beam sits at the bend energies there.
+   - The feedback is one shot, not iterated. The residual is in the row's specs at those elements.
+   - On energy, BC20 compresses the pair about 8× harder than in the old frame. Old-frame rows and models are a different simulator.
+5. **Absolute arrival time.** Each injector beam keeps its ⟨t⟩ shift at L0AFEND relative to the golden-injector beam (`dt_l0afend_ps`; reference value in `campaign.json`). Laser timing and gun-phase changes therefore reach the linac as timing errors. That is why the golden beam and `l0af_reference.json` are copied, not regenerated.
+6. **L0AF phase pinned** once at the golden gun settings (`l0af_reference.json`), so injector changes propagate instead of being re-phased away.
+7. **ISR fluctuations off.** They are required with the feedback: Bmad builds its ISR maps along the wakeless reference orbit, which the feedback leaves ~1.4 % high at BC20 and loses at the Q1EL aperture. ISR adds only ~1e-5 energy spread at 10 GeV.
+8. **CSR:** 1D, 320 bins. The x emittance at XTCAVF is converged only at ~640 bins, and 40 bins gives a third of it, so treat core emittances downstream of BC20 as resolution-limited. Space charge is off in Bmad.
+9. **Wakes:** longitudinal and transverse on. The transverse coefficients are marked untrusted in the lattice; turning them off changed no fit image. No L1XF X-band wake (that cavity is not installed).
+10. **Not modelled:** laser heater (off), microbunching, the charge lost before BC11 (4–12 % in the E331 shift, likely the BC11 collimators), apertures beyond the lattice's.
+11. **Bunch tags** are assigned at emission (which pulse a particle most likely came from). Where the pulses overlap (short delays, long pulses) up to 8 % of the charge can be tagged to the wrong bunch (median 0.5 %).
+
+## 6. Using these rows against the surrogates
+
+- **Only the energy-feedback-frame models** (sweep set `xtcav25_l0b25_inj13f`, MFFF output) were trained on this simulator: `with2abc_tw512_long` (bundle `c_h_long_ema`) and its successors in `/home/rwu4/photoinjector-rl/twobunch-s2e-rl/trained/energyfb_stage1_mfff_*`.
+- **The deployed `c_b3_ema` is not one of them.** It and the `narrow_uniform_2026-11-06` set come from the old frame (no energy feedback, Bmad 20250811), so these rows are not calibration data for it.
+- **Model state is moving.** The beam latent (11-23/24) was found to be a shortcut: a KL-weight-100 fine-tune or a no-latent model brings the 6D region score to `c_b3_ema`'s level, and a 148k-step no-latent model may become the incumbent. Current state: `xtcav-gpsr-tuning/docs/stageG_latent_test.md`. Ask Ryan which model to calibrate.
+- **Compare like with like.** Use the 90 % core emittance and full-rms σz on both sides. Surrogate tables resample to 4096 particles per bunch, against 50k here; even on its training rows the core emittance has a 4–6 % particle-noise floor.
+- **Charge share:** if your score uses per-bunch charge, apply the formula in 7.1 to the surrogate's inputs.
+
+## 7. Subtleties found in the fits to machine data
+
+From fitting streaked DTOTR2 images (the E300 shift of 04-15 and the E331 shift of 05-01) with the surrogate and checking in Bmad. The full register, with evidence and status for each of its 26 items, is `/home/rwu4/photoinjector-rl/lab-notebook/claude/analyses/2026-11-18_fit-assumptions-register.md`. Most of these matter only if you connect rows to the machine. Items 1, 2 and 12 matter for any use.
+
+1. **`drive_fraction` is not the charge share.** distgen normalizes each pulse by its peak, so the drive's share of the charge is `f·σd / (f·σd + (1−f)·σw)`, with σd, σw the drive and witness pulse lengths. Example: 0.78 at f = 0.75 with 2.24 / 1.86 ps. The fits' model used f itself until 11-24, and at E300 that defect was the whole Bmad-vs-fit gap.
+2. **Pulse lengths move the charge split too** (through the same formula). Matched to the injector TCAV lengths: E331 witness / drive 1.86 / 2.24 ps, E300 1.56 / 2.15 ps.
+3. **Delays.** The logbook's "separation" labels are Schottky phases (0.9726 ps per S-band degree), not cathode delays. E331's delays are 8.16 / 7.16 / 9.16 ps, from the injector TCAV and the delay stage at 1 ps per unit.
+4. **L1.**
+   - Machine readback: `KLYS:LI11:{11,21}:FB:FAST_PACT` (0 = crest). Fitted session offsets are +0.5 … +0.7° (E331) and +1.6 … +1.8° (E300).
+   - Klystron phases drift by single-digit degrees per hour, and feedbacks hold the cavities.
+   - The witness bunch length is mostly an L1 reading (BC11 compresses it ~7×).
+5. **L2.**
+   - The model's `L2PhaseSet` is a vector-sum phase. The machine's L2 scan moves only LI12–14 (27 klystrons, 5 fixed), which gives ~0.88 model degrees per scan degree.
+   - The BC14 bunch-length monitor's peak sits near model L2 −31.5 … −33°.
+   - The set-value phase reference drifted −4.6°/h on 05-01.
+6. **BC14 / BC20 setpoint offsets** are feedback-target errors, not RF amplitude errors. The images cannot measure them.
+7. **BC20 sextupoles and movers.**
+   - The machine's mover setpoints are relative, with no absolute zero, and their sign against the model's offsets is unconfirmed.
+   - Sextupole vertical offsets put vertical dispersion on the screen (7.6–9.3 mm per mm of offset).
+   - The S2 x movers move the x-vs-energy bend strongly (83–164 µm per 100 µm).
+   - Fitted S1EL sits at 890–980 kG, near the 5th percentile of training.
+8. **Gun phase.** Operators run the gun 20° from the witness's extinction. The model's −60.7° is a different convention, and the mapping is inferred, not known. The surrogate's gun-phase range is only ±0.5°.
+9. **Energy axis at the screen.** DTOTR2's dispersion was never measured (59.31 mm is nominal). Fits reach 44–47 mm through sextupole y offsets and correctors.
+10. **Final-focus correctors.** Fits centre them on 0 ± 0.015 kG·m, while training holds them at the pilot values above. PENT and XTCAVF-to-screen beams depend on this; MFFF does not.
+11. **Data conventions.**
+    - Bunch-length monitor (BLEN) levels are never comparable across runs or sessions; only within-run changes are.
+    - The E331 TCAV sign pairing is reversed relative to E300.
+    - DTOTR2 images are the camera rotated −90°.
+12. **Horizontal phase space inside the bunches (open, 11-25).**
+    - At the E331 states Bmad tracks a bend of x along z about as large as the witness is long. The surrogate has about two thirds of it, and Bmad itself is closer to the measured images without it.
+    - This is most of the surrogate-vs-Bmad gap at E331: image distance 0.39, falling to 0.17 when both get the same horizontal phase space.
+    - Expect x–z correlations to be the surrogate's weakest beam property, worst at strong compression.
+13. **TCAV-off images (11-25).** The measured beam bends less in x over energy than Bmad's at the fitted states (~120 µm rms against 160–180). E300's row correction hides this.
+
+## 8. Asking Ryan
+
+Bring him, as questions with your evidence:
+- any machine-state or machine-to-model choice;
+- which model to calibrate;
+- how failed rows count;
+- worker counts when the box is busy;
+- anything that seems to need a physics or code change.
+
+He decides those; an agent does not.
+
+## 9. Verified on 2026-11-25
+
+Ryan's session ran section 2 end to end as a stand-in user, in `/home/rwu4/query_setup_test_2026-11-25`: packed env copy, fresh clones of the fork (`no-l1xf-wake`), facet2-twobunch-cnf v0.1.0 and this branch, and the scripts above.
+- **Reproduction check:** all 4 rows bit-identical to stage 2c (specs at all 19 elements, every dataset of the MFFF and XTCAVF beams). That includes the golden-injector row, which on 11-16 differed in the last bit because the golden beam had been regenerated; it is now copied. 0.55 h with 4 workers.
+- **2-point query** (`make_query.py` from a csv): a golden-injector training row and its paired partner, run with default `linac_id`s, i.e. other Bmad seeds than in training. Both came out bit-identical to the training rows, including the partner's Impact-T beam, regenerated in the env copy. So the Bmad seed does not affect the output in this setup.
+- **Output conventions of section 4.2** checked on those beams: two weights with ratio 1.002002, only live particles, `z = −c(t − ⟨t⟩_w)` exactly.
