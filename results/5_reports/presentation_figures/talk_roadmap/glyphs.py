@@ -82,17 +82,23 @@ def surrogate(ax, d, step):
     sub.set_ylim(*ext[1])
 
 
-def trajectory(ax, d):
-    """Closed-loop trajectory: model spacing with its per-step conformal band, Bmad spacing, goal."""
+def trajectory(ax, d, label_size=15):
+    """Closed-loop trajectory: the detuned start, then the controlled steps with the model spacing, its per-step
+    conformal band, the Bmad spacing and the goal."""
+    pre_b, pre_m = d["traj_pre_bmad_um"], d["traj_pre_model_um"]
     bmad, model, q, goal = d["traj_bmad_um"], d["traj_model_um"], d["traj_q_um"], float(d["traj_goal_um"])
+    s_pre = np.arange(1 - len(pre_b), 1)
     s = np.arange(1, len(bmad) + 1)
     ax.fill_between(s, model - q, model + q, color=style.MODEL, alpha=0.3, lw=0)
-    ax.plot(s, model, color=style.MODEL, lw=1.6)
+    ax.plot(np.r_[s_pre, s], np.r_[pre_m, model], color=style.MODEL, lw=1.6)
     ax.axhline(goal, color="#777777", lw=1.1, ls=(0, (3, 2)))
-    ax.scatter(s, bmad, s=7, c=style.INK, lw=0, zorder=3)
-    lo, hi = min(bmad.min(), (model - q).min()), max(bmad.max(), (model + q).max())
-    ax.set_xlim(0.3, len(s) + 0.7)
-    ax.set_ylim(lo - 0.08 * (hi - lo), hi + 0.08 * (hi - lo))
+    ax.axvline(0.5, color=style.RL, lw=1.3, ls=(0, (3, 2)))
+    ax.scatter(np.r_[s_pre, s], np.r_[pre_b, bmad], s=9, c=style.INK, lw=0, zorder=3)
+    lo = min(pre_b.min(), bmad.min(), (model - q).min())
+    hi = max(pre_b.max(), bmad.max(), (model + q).max())
+    ax.set_xlim(s_pre[0] - 0.7, len(s) + 0.7)
+    ax.set_ylim(lo - 0.08 * (hi - lo), hi + 0.3 * (hi - lo))
+    ax.text(1.0, hi + 0.17 * (hi - lo), "RL on", color=style.RL, fontsize=label_size, ha="left", va="center")
     for side in ("left", "bottom"):
         ax.spines[side].set_visible(True)
         ax.spines[side].set_color(style.INK)

@@ -10,9 +10,11 @@ Matched E331 data (run 16022, the steps in STEPS) at the reference fitted state 
   - the flow's own samples at those inputs
   - the Bmad re-tracking of the fitted state (probe), drive and witness, in the model's coordinates
   - the measured DTOTR2 image of the step (the fit's no-row-correction targets; E331 runs have one TCAV sign)
-Trajectory: closed-loop trajectory TRAJ of closedloop_s0_2026-11-27 (Bmad in the loop), its 24 'step' rows, model
-spacing (median of 8 draws, Jessie's batch-1 scores for this model), Bmad spacing, and the per-step conformal half-width
-from Jessie's trajectory-CP analysis. Only (z, pz) of the clouds is kept.
+Trajectory: closed-loop trajectory TRAJ of closedloop_s0_2026-11-27 (the deployed-style policy with Bmad in the loop):
+the detuned start before control ('start', 'redetune' rows) and the 24 controlled 'step' rows, model spacing (median of
+8 draws) and Bmad spacing from Jessie's batch-1 scores, and the per-step conformal half-width from her pooled
+trajectory-CP analysis (both closed-loop sets). Her files are copied in conformal/data/traj_cp_jdong_2026-11-29.
+Only (z, pz) of the clouds is kept.
 """
 import ast
 import json
@@ -32,7 +34,7 @@ PROBE = XG / "data/s2e_efb_probe_E331_nolatent_norowcorr_r2_cont"
 RUN, STEPS = "16022", (2, 5, 8, 15, 19, 23, 26)
 TARGETS = XG / f"results/stageE/{RUN}/targets_rowref_none_streak0.6.npz"
 CLOSED_LOOP = ROOT / "twobunch-s2e-rl/conformal/data/closedloop_s0_2026-11-27"
-TRAJ_CP = Path("/home/jdong27/facet2-conformal/results/traj")    # Jessie's trajectory-CP run (not versioned)
+TRAJ_CP = ROOT / "twobunch-s2e-rl/conformal/data/traj_cp_jdong_2026-11-29"   # copy of Jessie's trajectory-CP files
 TRAJ = 6
 N_BALL, N_FLOW = 40000, 3000
 OUT = Path(__file__).resolve().parent / "out/roadmap_data.npz"
@@ -97,18 +99,19 @@ for step in STEPS:
     out[f"s{step}_scan_deg"] = r["scan_deg"]
     print(f"step {step}: scan {r['scan_deg']:+.2f} deg, Bmad drive/witness {len(bmad[0].x)}/{len(bmad[1].x)}")
 
-steps_rows = [json.loads(line) for line in open(CLOSED_LOOP / "rows.jsonl")]
-steps_rows = [r for r in steps_rows if r["traj"] == TRAJ and r["label"] == "step"]   # as in traj_coverage.py
-scores = np.load(TRAJ_CP / "batch1_c_h_long_nolatent_ema/scores.npz", allow_pickle=True)
-q = np.load(TRAJ_CP / "analysis_nolatent.npz")["bunch_spacing__per_step_q"]
+traj_rows = [r for r in map(json.loads, open(CLOSED_LOOP / "rows.jsonl")) if r["traj"] == TRAJ]
+scores = np.load(TRAJ_CP / "batch1_c_h_long_nolatent_ema_scores.npz", allow_pickle=True)
+q = np.load(TRAJ_CP / "pooled_nolatent.npz")["bunch_spacing__per_step_q"]
 by_row = {int(r): i for i, r in enumerate(scores["rows"])}
-idx = [by_row[r["row"]] for r in steps_rows]
-out["traj_bmad_um"] = scores["true"][idx, 0] * 1e6
-out["traj_model_um"] = np.median(scores["pred"][idx, :, 0], axis=1) * 1e6
+for key, labels in (("traj_pre", ("start", "redetune")), ("traj", ("step",))):   # 'step' as in traj_coverage.py
+    idx = [by_row[r["row"]] for r in traj_rows if r["label"] in labels]
+    out[f"{key}_bmad_um"] = scores["true"][idx, 0] * 1e6
+    out[f"{key}_model_um"] = np.median(scores["pred"][idx, :, 0], axis=1) * 1e6
 out["traj_q_um"] = q * 1e6
 out["traj_goal_um"] = np.load(CLOSED_LOOP / "trajectories.npz")["goal_bunch_spacing"][TRAJ] * 1e6
 inside = np.abs(out["traj_bmad_um"] - out["traj_model_um"]) <= out["traj_q_um"]
-print(f"trajectory {TRAJ}: {len(idx)} steps, {inside.sum()} inside the per-step band")
+print(f"trajectory {TRAJ}: start {out['traj_pre_bmad_um'].round(1)} um, goal {out['traj_goal_um']:.1f} um, "
+      f"{len(inside)} steps, {inside.sum()} inside the per-step band")
 
 OUT.parent.mkdir(exist_ok=True)
 np.savez_compressed(OUT, **out)

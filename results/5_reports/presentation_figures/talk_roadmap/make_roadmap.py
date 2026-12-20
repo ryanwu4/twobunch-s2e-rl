@@ -45,8 +45,8 @@ def roadmap(section=None):
     x, y, w, h = PRED
     style.box(bg, PRED, "Predicted beam", edge=style.MODEL)
     ix, iy, iw, ih = x + 0.15, y + 0.12, w - 0.3, h - 0.74
-    glyphs.region(style.inset(fig, ix + 0.1 * iw, iy + 0.37 * ih, 0.8 * iw, 0.63 * ih), D, STEP)
-    glyphs.trajectory(style.inset(fig, ix + 0.08, iy + 0.03, iw - 0.12, 0.31 * ih), D)
+    glyphs.region(style.inset(fig, ix + 0.12 * iw, iy + 0.47 * ih, 0.76 * iw, 0.53 * ih), D, STEP)
+    glyphs.trajectory(style.inset(fig, ix + 0.08, iy + 0.03, iw - 0.12, 0.41 * ih), D)
 
     arrow = lambda k: style.ARROW if k in lit else style.DIM  # noqa: E731
     xm = SURR[0] + SURR[2] / 2
